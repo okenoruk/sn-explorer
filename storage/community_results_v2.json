@@ -1,0 +1,26 @@
+[
+    {
+        "Algoritma":"Leiden",
+        "Parameter":"obj=modularity, res=1.0",
+        "Jumlah Komunitas":730,
+        "Modularity Score":0.3084,
+        "Coverage":0.4245,
+        "Average Conductance":0.963
+    },
+    {
+        "Algoritma":"Infomap",
+        "Parameter":"trials=10",
+        "Jumlah Komunitas":353,
+        "Modularity Score":0.1343,
+        "Coverage":0.8247,
+        "Average Conductance":0.5443
+    },
+    {
+        "Algoritma":"Louvain",
+        "Parameter":"res=1.0",
+        "Jumlah Komunitas":32,
+        "Modularity Score":0.2888,
+        "Coverage":0.4208,
+        "Average Conductance":0.3418
+    }
+]

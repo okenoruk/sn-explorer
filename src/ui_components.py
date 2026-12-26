@@ -1,0 +1,192 @@
+"""Reusable Streamlit UI helpers: styling, Google Auth modal, KPI cards, and progress wrappers."""
+
+from __future__ import annotations
+
+import json
+from typing import Callable
+
+import streamlit as st
+
+from src.config import DEFAULT_DRIVE_FOLDER_NAME
+from src.drive_storage import (
+    HAS_GOOGLE_LIBS,
+    StorageManager,
+    authenticate_with_client_config,
+    build_client_config_from_keys,
+    load_local_client_secrets,
+)
+
+
+def inject_custom_css() -> None:
+    """Apply clean, friendly custom styling for cards, headers, and badges."""
+    st.markdown(
+        """
+        <style>
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2.5rem;
+        }
+        .pulsenet-card {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 1rem 1.25rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+            margin-bottom: 0.75rem;
+        }
+        .pulsenet-kpi-label {
+            font-size: 0.80rem;
+            color: #64748B;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .pulsenet-kpi-value {
+            font-size: 1.45rem;
+            color: #0F172A;
+            font-weight: 700;
+            margin-top: 0.15rem;
+        }
+        .pulsenet-badge-ok {
+            display: inline-block;
+            background: #DCFCE7;
+            color: #166534;
+            padding: 0.2rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        .pulsenet-badge-local {
+            display: inline-block;
+            background: #F1F5F9;
+            color: #475569;
+            padding: 0.2rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_kpi_grid(items: list[tuple[str, str]], columns: int = 4) -> None:
+    """Render a clean grid of metric cards."""
+    for start in range(0, len(items), columns):
+        cols = st.columns(columns)
+        for idx, (label, val) in enumerate(items[start : start + columns]):
+            with cols[idx]:
+                st.markdown(
+                    f"""
+                    <div class="pulsenet-card">
+                        <div class="pulsenet-kpi-label">{label}</div>
+                        <div class="pulsenet-kpi-value">{val}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+
+def run_with_progress(task_title: str, fn: Callable[[Callable[[float, str], None]], object]):
+    """Execute a long-running function with a Streamlit progress bar and status label."""
+    progress_bar = st.progress(0, text=f"{task_title}...")
+
+    def _callback(pct: float, message: str) -> None:
+        clamped = max(0.0, min(1.0, float(pct)))
+        progress_bar.progress(clamped, text=message)
+
+    try:
+        result = fn(_callback)
+        progress_bar.empty()
+        return result
+    except Exception:
+        progress_bar.empty()
+        raise
+
+
+@st.dialog("Google Drive Authorization")
+def show_google_auth_modal() -> None:
+    """Modal dialog for connecting or disconnecting Google Drive OAuth2 storage."""
+    st.write(
+        "Connect your Google Drive account to load datasets directly from Drive and "
+        "automatically save/cache your SNA graphs, GEXF exports, and community results."
+    )
+
+    if not HAS_GOOGLE_LIBS:
+        st.error(
+            "Google Drive libraries are missing. Install `google-auth`, "
+            "`google-auth-oauthlib`, and `google-api-python-client`."
+        )
+        return
+
+    creds = st.session_state.get("gdrive_creds")
+    folder_name = st.text_input(
+        "Google Drive Folder Name",
+        value=st.session_state.get("gdrive_folder", DEFAULT_DRIVE_FOLDER_NAME),
+        help="PulseNet will create and use this folder inside your My Drive.",
+    )
+    st.session_state["gdrive_folder"] = folder_name
+
+    if creds is not None and getattr(creds, "valid", False):
+        manager = StorageManager(creds=creds, drive_folder_name=folder_name)
+        user_info = manager.get_user_info() or {}
+        st.success(
+            f"Connected as **{user_info.get('displayName', 'Google User')}** "
+            f"(`{user_info.get('emailAddress', 'unknown')}`)"
+        )
+        if st.button("Disconnect Google Drive", type="secondary", use_container_width=True):
+            st.session_state["gdrive_creds"] = None
+            st.session_state["gdrive_user"] = None
+            st.rerun()
+        return
+
+    st.info(
+        "To authorize, provide an OAuth 2.0 **Desktop App** `client_secrets.json` "
+        "from Google Cloud Console, or enter your Client ID and Client Secret below."
+    )
+
+    auth_method = st.radio(
+        "Credentials Source",
+        options=["Upload client_secrets.json", "Enter Client ID & Secret", "Use local client_secrets.json"],
+        horizontal=True,
+    )
+
+    client_config = None
+    if auth_method == "Upload client_secrets.json":
+        uploaded_secret = st.file_uploader("Upload OAuth JSON", type=["json"], key="gdrive_secret_upload")
+        if uploaded_secret is not None:
+            client_config = json.loads(uploaded_secret.getvalue().decode("utf-8"))
+    elif auth_method == "Enter Client ID & Secret":
+        c_id = st.text_input("Google OAuth Client ID", placeholder="123456-abc.apps.googleusercontent.com")
+        c_secret = st.text_input("Google OAuth Client Secret", type="password")
+        if c_id.strip() and c_secret.strip():
+            client_config = build_client_config_from_keys(c_id, c_secret)
+    else:
+        client_config = load_local_client_secrets()
+        if client_config:
+            st.success("Found local `client_secrets.json` / `credentials.json`.")
+        else:
+            st.warning("No `client_secrets.json` or `credentials.json` found in the project root.")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button(
+            "Authorize with Google",
+            type="primary",
+            disabled=client_config is None,
+            use_container_width=True,
+        ):
+            try:
+                with st.spinner("Opening Google Sign-In in your browser..."):
+                    new_creds = authenticate_with_client_config(client_config)
+                st.session_state["gdrive_creds"] = new_creds
+                manager = StorageManager(creds=new_creds, drive_folder_name=folder_name)
+                st.session_state["gdrive_user"] = manager.get_user_info()
+                st.success("Google Drive connected!")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Authorization failed: {exc}")
+    with col2:
+        if st.button("Continue with Local Storage", use_container_width=True):
+            st.rerun()

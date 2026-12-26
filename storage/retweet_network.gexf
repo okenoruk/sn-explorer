@@ -1,0 +1,999 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gexf xmlns="http://www.gexf.net/1.2draft" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.gexf.net/1.2draft http://www.gexf.net/1.2draft/gexf.xsd" version="1.2">
+  <meta lastmodifieddate="2026-12-26">
+    <creator>NetworkX 3.7</creator>
+  </meta>
+  <graph defaultedgetype="directed" mode="static" name="">
+    <attributes mode="static" class="node">
+      <attribute id="0" title="followers_count" type="long" />
+      <attribute id="1" title="indegree" type="long" />
+      <attribute id="2" title="outdegree" type="long" />
+    </attributes>
+    <nodes>
+      <node id="user_1" label="user_1">
+        <attvalues>
+          <attvalue for="0" value="3577" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="author_3" label="author_3">
+        <attvalues>
+          <attvalue for="0" value="49956" />
+          <attvalue for="1" value="50" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_4" label="author_4">
+        <attvalues>
+          <attvalue for="0" value="48077" />
+          <attvalue for="1" value="46" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_6" label="author_6">
+        <attvalues>
+          <attvalue for="0" value="46753" />
+          <attvalue for="1" value="31" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_10" label="user_10">
+        <attvalues>
+          <attvalue for="0" value="4662" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="author_15" label="author_15">
+        <attvalues>
+          <attvalue for="0" value="44137" />
+          <attvalue for="1" value="6" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_5" label="author_5">
+        <attvalues>
+          <attvalue for="0" value="48148" />
+          <attvalue for="1" value="31" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_8" label="author_8">
+        <attvalues>
+          <attvalue for="0" value="44495" />
+          <attvalue for="1" value="13" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_9" label="author_9">
+        <attvalues>
+          <attvalue for="0" value="48908" />
+          <attvalue for="1" value="29" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_11" label="user_11">
+        <attvalues>
+          <attvalue for="0" value="4031" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="10" />
+        </attvalues>
+      </node>
+      <node id="author_1" label="author_1">
+        <attvalues>
+          <attvalue for="0" value="49897" />
+          <attvalue for="1" value="44" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_11" label="author_11">
+        <attvalues>
+          <attvalue for="0" value="48966" />
+          <attvalue for="1" value="18" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_12" label="author_12">
+        <attvalues>
+          <attvalue for="0" value="48190" />
+          <attvalue for="1" value="12" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="author_2" label="author_2">
+        <attvalues>
+          <attvalue for="0" value="49823" />
+          <attvalue for="1" value="44" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_12" label="user_12">
+        <attvalues>
+          <attvalue for="0" value="3311" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="2" />
+        </attvalues>
+      </node>
+      <node id="user_13" label="user_13">
+        <attvalues>
+          <attvalue for="0" value="4995" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="9" />
+        </attvalues>
+      </node>
+      <node id="author_10" label="author_10">
+        <attvalues>
+          <attvalue for="0" value="48233" />
+          <attvalue for="1" value="27" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_14" label="user_14">
+        <attvalues>
+          <attvalue for="0" value="4874" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="9" />
+        </attvalues>
+      </node>
+      <node id="user_15" label="user_15">
+        <attvalues>
+          <attvalue for="0" value="4566" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_16" label="user_16">
+        <attvalues>
+          <attvalue for="0" value="4204" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="author_7" label="author_7">
+        <attvalues>
+          <attvalue for="0" value="49940" />
+          <attvalue for="1" value="36" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_17" label="user_17">
+        <attvalues>
+          <attvalue for="0" value="2726" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="1" />
+        </attvalues>
+      </node>
+      <node id="user_18" label="user_18">
+        <attvalues>
+          <attvalue for="0" value="4648" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_19" label="user_19">
+        <attvalues>
+          <attvalue for="0" value="3639" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="author_13" label="author_13">
+        <attvalues>
+          <attvalue for="0" value="46705" />
+          <attvalue for="1" value="10" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_2" label="user_2">
+        <attvalues>
+          <attvalue for="0" value="3408" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_20" label="user_20">
+        <attvalues>
+          <attvalue for="0" value="3929" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_21" label="user_21">
+        <attvalues>
+          <attvalue for="0" value="4790" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_22" label="user_22">
+        <attvalues>
+          <attvalue for="0" value="3516" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_23" label="user_23">
+        <attvalues>
+          <attvalue for="0" value="4468" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_24" label="user_24">
+        <attvalues>
+          <attvalue for="0" value="4169" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_25" label="user_25">
+        <attvalues>
+          <attvalue for="0" value="3155" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_26" label="user_26">
+        <attvalues>
+          <attvalue for="0" value="2039" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_27" label="user_27">
+        <attvalues>
+          <attvalue for="0" value="4834" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_28" label="user_28">
+        <attvalues>
+          <attvalue for="0" value="4941" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_29" label="user_29">
+        <attvalues>
+          <attvalue for="0" value="4606" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_3" label="user_3">
+        <attvalues>
+          <attvalue for="0" value="4770" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_30" label="user_30">
+        <attvalues>
+          <attvalue for="0" value="4932" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_31" label="user_31">
+        <attvalues>
+          <attvalue for="0" value="4716" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_32" label="user_32">
+        <attvalues>
+          <attvalue for="0" value="4814" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_33" label="user_33">
+        <attvalues>
+          <attvalue for="0" value="3519" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_34" label="user_34">
+        <attvalues>
+          <attvalue for="0" value="4933" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_35" label="user_35">
+        <attvalues>
+          <attvalue for="0" value="3918" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_36" label="user_36">
+        <attvalues>
+          <attvalue for="0" value="4845" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="user_37" label="user_37">
+        <attvalues>
+          <attvalue for="0" value="4858" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="8" />
+        </attvalues>
+      </node>
+      <node id="user_38" label="user_38">
+        <attvalues>
+          <attvalue for="0" value="3578" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_39" label="user_39">
+        <attvalues>
+          <attvalue for="0" value="2707" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_4" label="user_4">
+        <attvalues>
+          <attvalue for="0" value="4762" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_40" label="user_40">
+        <attvalues>
+          <attvalue for="0" value="4574" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_41" label="user_41">
+        <attvalues>
+          <attvalue for="0" value="4835" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_42" label="user_42">
+        <attvalues>
+          <attvalue for="0" value="4396" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_43" label="user_43">
+        <attvalues>
+          <attvalue for="0" value="4362" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_44" label="user_44">
+        <attvalues>
+          <attvalue for="0" value="4942" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_45" label="user_45">
+        <attvalues>
+          <attvalue for="0" value="3077" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_46" label="user_46">
+        <attvalues>
+          <attvalue for="0" value="3875" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_47" label="user_47">
+        <attvalues>
+          <attvalue for="0" value="4507" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_48" label="user_48">
+        <attvalues>
+          <attvalue for="0" value="4276" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="author_14" label="author_14">
+        <attvalues>
+          <attvalue for="0" value="43259" />
+          <attvalue for="1" value="3" />
+          <attvalue for="2" value="0" />
+        </attvalues>
+      </node>
+      <node id="user_49" label="user_49">
+        <attvalues>
+          <attvalue for="0" value="3038" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_5" label="user_5">
+        <attvalues>
+          <attvalue for="0" value="4884" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_50" label="user_50">
+        <attvalues>
+          <attvalue for="0" value="2194" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="2" />
+        </attvalues>
+      </node>
+      <node id="user_51" label="user_51">
+        <attvalues>
+          <attvalue for="0" value="2741" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_52" label="user_52">
+        <attvalues>
+          <attvalue for="0" value="4494" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="user_53" label="user_53">
+        <attvalues>
+          <attvalue for="0" value="3866" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_54" label="user_54">
+        <attvalues>
+          <attvalue for="0" value="3794" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_55" label="user_55">
+        <attvalues>
+          <attvalue for="0" value="3792" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_56" label="user_56">
+        <attvalues>
+          <attvalue for="0" value="3235" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_57" label="user_57">
+        <attvalues>
+          <attvalue for="0" value="4237" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_58" label="user_58">
+        <attvalues>
+          <attvalue for="0" value="3696" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_59" label="user_59">
+        <attvalues>
+          <attvalue for="0" value="4766" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="user_6" label="user_6">
+        <attvalues>
+          <attvalue for="0" value="4442" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="14" />
+        </attvalues>
+      </node>
+      <node id="user_60" label="user_60">
+        <attvalues>
+          <attvalue for="0" value="4903" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="10" />
+        </attvalues>
+      </node>
+      <node id="user_61" label="user_61">
+        <attvalues>
+          <attvalue for="0" value="3780" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="8" />
+        </attvalues>
+      </node>
+      <node id="user_62" label="user_62">
+        <attvalues>
+          <attvalue for="0" value="4879" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_63" label="user_63">
+        <attvalues>
+          <attvalue for="0" value="4752" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="8" />
+        </attvalues>
+      </node>
+      <node id="user_64" label="user_64">
+        <attvalues>
+          <attvalue for="0" value="4044" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_65" label="user_65">
+        <attvalues>
+          <attvalue for="0" value="4804" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="user_66" label="user_66">
+        <attvalues>
+          <attvalue for="0" value="4773" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_67" label="user_67">
+        <attvalues>
+          <attvalue for="0" value="4616" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+      <node id="user_68" label="user_68">
+        <attvalues>
+          <attvalue for="0" value="4593" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_69" label="user_69">
+        <attvalues>
+          <attvalue for="0" value="4898" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="8" />
+        </attvalues>
+      </node>
+      <node id="user_7" label="user_7">
+        <attvalues>
+          <attvalue for="0" value="3498" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_70" label="user_70">
+        <attvalues>
+          <attvalue for="0" value="4049" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_71" label="user_71">
+        <attvalues>
+          <attvalue for="0" value="4373" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="7" />
+        </attvalues>
+      </node>
+      <node id="user_72" label="user_72">
+        <attvalues>
+          <attvalue for="0" value="4650" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_73" label="user_73">
+        <attvalues>
+          <attvalue for="0" value="4674" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_74" label="user_74">
+        <attvalues>
+          <attvalue for="0" value="3195" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="6" />
+        </attvalues>
+      </node>
+      <node id="user_75" label="user_75">
+        <attvalues>
+          <attvalue for="0" value="3827" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_76" label="user_76">
+        <attvalues>
+          <attvalue for="0" value="4206" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="2" />
+        </attvalues>
+      </node>
+      <node id="user_77" label="user_77">
+        <attvalues>
+          <attvalue for="0" value="2619" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_78" label="user_78">
+        <attvalues>
+          <attvalue for="0" value="2456" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="4" />
+        </attvalues>
+      </node>
+      <node id="user_79" label="user_79">
+        <attvalues>
+          <attvalue for="0" value="4610" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_8" label="user_8">
+        <attvalues>
+          <attvalue for="0" value="4491" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="3" />
+        </attvalues>
+      </node>
+      <node id="user_9" label="user_9">
+        <attvalues>
+          <attvalue for="0" value="3050" />
+          <attvalue for="1" value="0" />
+          <attvalue for="2" value="5" />
+        </attvalues>
+      </node>
+    </nodes>
+    <edges>
+      <edge source="user_1" target="author_3" id="0" weight="2" />
+      <edge source="user_1" target="author_4" id="1" weight="1" />
+      <edge source="user_1" target="author_6" id="2" weight="1" />
+      <edge source="user_10" target="author_15" id="3" weight="1" />
+      <edge source="user_10" target="author_3" id="4" weight="1" />
+      <edge source="user_10" target="author_4" id="5" weight="1" />
+      <edge source="user_10" target="author_5" id="6" weight="1" />
+      <edge source="user_10" target="author_6" id="7" weight="1" />
+      <edge source="user_10" target="author_8" id="8" weight="1" />
+      <edge source="user_10" target="author_9" id="9" weight="1" />
+      <edge source="user_11" target="author_1" id="10" weight="1" />
+      <edge source="user_11" target="author_11" id="11" weight="1" />
+      <edge source="user_11" target="author_12" id="12" weight="1" />
+      <edge source="user_11" target="author_2" id="13" weight="2" />
+      <edge source="user_11" target="author_3" id="14" weight="2" />
+      <edge source="user_11" target="author_4" id="15" weight="2" />
+      <edge source="user_11" target="author_6" id="16" weight="1" />
+      <edge source="user_12" target="author_1" id="17" weight="1" />
+      <edge source="user_12" target="author_6" id="18" weight="1" />
+      <edge source="user_13" target="author_1" id="19" weight="3" />
+      <edge source="user_13" target="author_10" id="20" weight="1" />
+      <edge source="user_13" target="author_11" id="21" weight="1" />
+      <edge source="user_13" target="author_3" id="22" weight="2" />
+      <edge source="user_13" target="author_4" id="23" weight="1" />
+      <edge source="user_13" target="author_6" id="24" weight="1" />
+      <edge source="user_14" target="author_11" id="25" weight="1" />
+      <edge source="user_14" target="author_2" id="26" weight="2" />
+      <edge source="user_14" target="author_3" id="27" weight="3" />
+      <edge source="user_14" target="author_4" id="28" weight="2" />
+      <edge source="user_14" target="author_5" id="29" weight="1" />
+      <edge source="user_15" target="author_8" id="30" weight="2" />
+      <edge source="user_15" target="author_9" id="31" weight="2" />
+      <edge source="user_16" target="author_3" id="32" weight="1" />
+      <edge source="user_16" target="author_6" id="33" weight="1" />
+      <edge source="user_16" target="author_7" id="34" weight="1" />
+      <edge source="user_17" target="author_6" id="35" weight="1" />
+      <edge source="user_18" target="author_2" id="36" weight="2" />
+      <edge source="user_18" target="author_4" id="37" weight="1" />
+      <edge source="user_18" target="author_7" id="38" weight="1" />
+      <edge source="user_18" target="author_9" id="39" weight="1" />
+      <edge source="user_19" target="author_1" id="40" weight="1" />
+      <edge source="user_19" target="author_11" id="41" weight="1" />
+      <edge source="user_19" target="author_13" id="42" weight="1" />
+      <edge source="user_19" target="author_2" id="43" weight="2" />
+      <edge source="user_19" target="author_6" id="44" weight="2" />
+      <edge source="user_2" target="author_10" id="45" weight="1" />
+      <edge source="user_2" target="author_11" id="46" weight="1" />
+      <edge source="user_2" target="author_9" id="47" weight="1" />
+      <edge source="user_20" target="author_1" id="48" weight="1" />
+      <edge source="user_20" target="author_10" id="49" weight="2" />
+      <edge source="user_20" target="author_11" id="50" weight="1" />
+      <edge source="user_20" target="author_3" id="51" weight="1" />
+      <edge source="user_20" target="author_7" id="52" weight="1" />
+      <edge source="user_21" target="author_2" id="53" weight="1" />
+      <edge source="user_21" target="author_3" id="54" weight="1" />
+      <edge source="user_21" target="author_4" id="55" weight="1" />
+      <edge source="user_21" target="author_6" id="56" weight="1" />
+      <edge source="user_21" target="author_9" id="57" weight="1" />
+      <edge source="user_22" target="author_11" id="58" weight="1" />
+      <edge source="user_22" target="author_12" id="59" weight="1" />
+      <edge source="user_22" target="author_2" id="60" weight="1" />
+      <edge source="user_22" target="author_5" id="61" weight="1" />
+      <edge source="user_22" target="author_9" id="62" weight="1" />
+      <edge source="user_23" target="author_1" id="63" weight="1" />
+      <edge source="user_23" target="author_7" id="64" weight="1" />
+      <edge source="user_23" target="author_8" id="65" weight="1" />
+      <edge source="user_24" target="author_1" id="66" weight="1" />
+      <edge source="user_24" target="author_11" id="67" weight="1" />
+      <edge source="user_24" target="author_3" id="68" weight="1" />
+      <edge source="user_24" target="author_4" id="69" weight="1" />
+      <edge source="user_24" target="author_6" id="70" weight="1" />
+      <edge source="user_24" target="author_7" id="71" weight="1" />
+      <edge source="user_25" target="author_2" id="72" weight="2" />
+      <edge source="user_25" target="author_3" id="73" weight="1" />
+      <edge source="user_25" target="author_5" id="74" weight="1" />
+      <edge source="user_25" target="author_6" id="75" weight="1" />
+      <edge source="user_26" target="author_10" id="76" weight="1" />
+      <edge source="user_26" target="author_2" id="77" weight="1" />
+      <edge source="user_26" target="author_4" id="78" weight="1" />
+      <edge source="user_27" target="author_12" id="79" weight="1" />
+      <edge source="user_27" target="author_4" id="80" weight="1" />
+      <edge source="user_27" target="author_9" id="81" weight="1" />
+      <edge source="user_28" target="author_1" id="82" weight="1" />
+      <edge source="user_28" target="author_2" id="83" weight="1" />
+      <edge source="user_28" target="author_4" id="84" weight="1" />
+      <edge source="user_28" target="author_8" id="85" weight="1" />
+      <edge source="user_29" target="author_12" id="86" weight="1" />
+      <edge source="user_29" target="author_2" id="87" weight="1" />
+      <edge source="user_29" target="author_4" id="88" weight="1" />
+      <edge source="user_29" target="author_7" id="89" weight="1" />
+      <edge source="user_3" target="author_12" id="90" weight="1" />
+      <edge source="user_3" target="author_3" id="91" weight="1" />
+      <edge source="user_3" target="author_4" id="92" weight="1" />
+      <edge source="user_3" target="author_6" id="93" weight="1" />
+      <edge source="user_30" target="author_1" id="94" weight="2" />
+      <edge source="user_30" target="author_6" id="95" weight="2" />
+      <edge source="user_31" target="author_1" id="96" weight="2" />
+      <edge source="user_31" target="author_12" id="97" weight="1" />
+      <edge source="user_31" target="author_5" id="98" weight="1" />
+      <edge source="user_31" target="author_7" id="99" weight="1" />
+      <edge source="user_31" target="author_9" id="100" weight="1" />
+      <edge source="user_32" target="author_3" id="101" weight="2" />
+      <edge source="user_32" target="author_4" id="102" weight="1" />
+      <edge source="user_32" target="author_5" id="103" weight="2" />
+      <edge source="user_32" target="author_7" id="104" weight="1" />
+      <edge source="user_33" target="author_10" id="105" weight="1" />
+      <edge source="user_33" target="author_13" id="106" weight="1" />
+      <edge source="user_33" target="author_3" id="107" weight="1" />
+      <edge source="user_33" target="author_5" id="108" weight="1" />
+      <edge source="user_34" target="author_11" id="109" weight="1" />
+      <edge source="user_34" target="author_13" id="110" weight="1" />
+      <edge source="user_34" target="author_2" id="111" weight="1" />
+      <edge source="user_34" target="author_5" id="112" weight="1" />
+      <edge source="user_34" target="author_7" id="113" weight="2" />
+      <edge source="user_35" target="author_1" id="114" weight="1" />
+      <edge source="user_35" target="author_5" id="115" weight="1" />
+      <edge source="user_35" target="author_7" id="116" weight="1" />
+      <edge source="user_36" target="author_1" id="117" weight="2" />
+      <edge source="user_36" target="author_10" id="118" weight="2" />
+      <edge source="user_36" target="author_12" id="119" weight="1" />
+      <edge source="user_36" target="author_4" id="120" weight="1" />
+      <edge source="user_36" target="author_8" id="121" weight="1" />
+      <edge source="user_37" target="author_10" id="122" weight="1" />
+      <edge source="user_37" target="author_3" id="123" weight="1" />
+      <edge source="user_37" target="author_4" id="124" weight="3" />
+      <edge source="user_37" target="author_7" id="125" weight="2" />
+      <edge source="user_37" target="author_9" id="126" weight="1" />
+      <edge source="user_38" target="author_10" id="127" weight="1" />
+      <edge source="user_38" target="author_15" id="128" weight="1" />
+      <edge source="user_38" target="author_6" id="129" weight="1" />
+      <edge source="user_38" target="author_9" id="130" weight="1" />
+      <edge source="user_39" target="author_1" id="131" weight="1" />
+      <edge source="user_39" target="author_11" id="132" weight="1" />
+      <edge source="user_39" target="author_4" id="133" weight="1" />
+      <edge source="user_4" target="author_1" id="134" weight="1" />
+      <edge source="user_4" target="author_3" id="135" weight="1" />
+      <edge source="user_4" target="author_6" id="136" weight="2" />
+      <edge source="user_4" target="author_7" id="137" weight="1" />
+      <edge source="user_40" target="author_1" id="138" weight="1" />
+      <edge source="user_40" target="author_11" id="139" weight="1" />
+      <edge source="user_40" target="author_5" id="140" weight="1" />
+      <edge source="user_40" target="author_8" id="141" weight="2" />
+      <edge source="user_41" target="author_1" id="142" weight="1" />
+      <edge source="user_41" target="author_15" id="143" weight="1" />
+      <edge source="user_41" target="author_3" id="144" weight="2" />
+      <edge source="user_42" target="author_4" id="145" weight="1" />
+      <edge source="user_42" target="author_5" id="146" weight="1" />
+      <edge source="user_42" target="author_6" id="147" weight="1" />
+      <edge source="user_42" target="author_7" id="148" weight="1" />
+      <edge source="user_43" target="author_1" id="149" weight="1" />
+      <edge source="user_43" target="author_10" id="150" weight="1" />
+      <edge source="user_43" target="author_5" id="151" weight="2" />
+      <edge source="user_43" target="author_7" id="152" weight="1" />
+      <edge source="user_44" target="author_1" id="153" weight="2" />
+      <edge source="user_44" target="author_2" id="154" weight="1" />
+      <edge source="user_44" target="author_5" id="155" weight="1" />
+      <edge source="user_44" target="author_6" id="156" weight="1" />
+      <edge source="user_45" target="author_15" id="157" weight="1" />
+      <edge source="user_45" target="author_3" id="158" weight="1" />
+      <edge source="user_45" target="author_7" id="159" weight="1" />
+      <edge source="user_46" target="author_1" id="160" weight="1" />
+      <edge source="user_46" target="author_2" id="161" weight="2" />
+      <edge source="user_46" target="author_5" id="162" weight="1" />
+      <edge source="user_46" target="author_7" id="163" weight="2" />
+      <edge source="user_47" target="author_10" id="164" weight="1" />
+      <edge source="user_47" target="author_11" id="165" weight="1" />
+      <edge source="user_47" target="author_5" id="166" weight="1" />
+      <edge source="user_48" target="author_14" id="167" weight="1" />
+      <edge source="user_48" target="author_4" id="168" weight="1" />
+      <edge source="user_48" target="author_6" id="169" weight="1" />
+      <edge source="user_48" target="author_7" id="170" weight="2" />
+      <edge source="user_49" target="author_1" id="171" weight="1" />
+      <edge source="user_49" target="author_10" id="172" weight="1" />
+      <edge source="user_49" target="author_2" id="173" weight="1" />
+      <edge source="user_49" target="author_8" id="174" weight="2" />
+      <edge source="user_49" target="author_9" id="175" weight="1" />
+      <edge source="user_5" target="author_10" id="176" weight="1" />
+      <edge source="user_5" target="author_2" id="177" weight="1" />
+      <edge source="user_5" target="author_5" id="178" weight="1" />
+      <edge source="user_50" target="author_2" id="179" weight="1" />
+      <edge source="user_50" target="author_5" id="180" weight="1" />
+      <edge source="user_51" target="author_1" id="181" weight="1" />
+      <edge source="user_51" target="author_10" id="182" weight="1" />
+      <edge source="user_51" target="author_2" id="183" weight="1" />
+      <edge source="user_51" target="author_3" id="184" weight="1" />
+      <edge source="user_51" target="author_4" id="185" weight="1" />
+      <edge source="user_52" target="author_1" id="186" weight="2" />
+      <edge source="user_52" target="author_3" id="187" weight="2" />
+      <edge source="user_52" target="author_4" id="188" weight="2" />
+      <edge source="user_52" target="author_8" id="189" weight="1" />
+      <edge source="user_53" target="author_1" id="190" weight="1" />
+      <edge source="user_53" target="author_3" id="191" weight="1" />
+      <edge source="user_53" target="author_9" id="192" weight="1" />
+      <edge source="user_54" target="author_1" id="193" weight="3" />
+      <edge source="user_54" target="author_2" id="194" weight="1" />
+      <edge source="user_54" target="author_3" id="195" weight="1" />
+      <edge source="user_55" target="author_1" id="196" weight="2" />
+      <edge source="user_55" target="author_10" id="197" weight="1" />
+      <edge source="user_55" target="author_6" id="198" weight="1" />
+      <edge source="user_55" target="author_7" id="199" weight="1" />
+      <edge source="user_55" target="author_9" id="200" weight="1" />
+      <edge source="user_56" target="author_1" id="201" weight="1" />
+      <edge source="user_56" target="author_2" id="202" weight="1" />
+      <edge source="user_56" target="author_6" id="203" weight="1" />
+      <edge source="user_57" target="author_2" id="204" weight="2" />
+      <edge source="user_57" target="author_3" id="205" weight="1" />
+      <edge source="user_57" target="author_5" id="206" weight="2" />
+      <edge source="user_58" target="author_10" id="207" weight="1" />
+      <edge source="user_58" target="author_2" id="208" weight="1" />
+      <edge source="user_58" target="author_9" id="209" weight="1" />
+      <edge source="user_59" target="author_13" id="210" weight="1" />
+      <edge source="user_59" target="author_2" id="211" weight="1" />
+      <edge source="user_59" target="author_3" id="212" weight="1" />
+      <edge source="user_59" target="author_4" id="213" weight="2" />
+      <edge source="user_59" target="author_7" id="214" weight="1" />
+      <edge source="user_59" target="author_9" id="215" weight="1" />
+      <edge source="user_6" target="author_1" id="216" weight="2" />
+      <edge source="user_6" target="author_10" id="217" weight="2" />
+      <edge source="user_6" target="author_12" id="218" weight="1" />
+      <edge source="user_6" target="author_2" id="219" weight="1" />
+      <edge source="user_6" target="author_3" id="220" weight="3" />
+      <edge source="user_6" target="author_6" id="221" weight="1" />
+      <edge source="user_6" target="author_7" id="222" weight="2" />
+      <edge source="user_6" target="author_8" id="223" weight="1" />
+      <edge source="user_6" target="author_9" id="224" weight="1" />
+      <edge source="user_60" target="author_1" id="225" weight="1" />
+      <edge source="user_60" target="author_10" id="226" weight="1" />
+      <edge source="user_60" target="author_11" id="227" weight="1" />
+      <edge source="user_60" target="author_2" id="228" weight="1" />
+      <edge source="user_60" target="author_3" id="229" weight="1" />
+      <edge source="user_60" target="author_4" id="230" weight="2" />
+      <edge source="user_60" target="author_7" id="231" weight="1" />
+      <edge source="user_60" target="author_9" id="232" weight="2" />
+      <edge source="user_61" target="author_10" id="233" weight="1" />
+      <edge source="user_61" target="author_11" id="234" weight="1" />
+      <edge source="user_61" target="author_13" id="235" weight="2" />
+      <edge source="user_61" target="author_3" id="236" weight="2" />
+      <edge source="user_61" target="author_4" id="237" weight="1" />
+      <edge source="user_61" target="author_7" id="238" weight="1" />
+      <edge source="user_62" target="author_15" id="239" weight="1" />
+      <edge source="user_62" target="author_2" id="240" weight="1" />
+      <edge source="user_62" target="author_3" id="241" weight="1" />
+      <edge source="user_63" target="author_11" id="242" weight="1" />
+      <edge source="user_63" target="author_2" id="243" weight="2" />
+      <edge source="user_63" target="author_6" id="244" weight="2" />
+      <edge source="user_63" target="author_7" id="245" weight="3" />
+      <edge source="user_64" target="author_1" id="246" weight="1" />
+      <edge source="user_64" target="author_11" id="247" weight="1" />
+      <edge source="user_64" target="author_2" id="248" weight="1" />
+      <edge source="user_64" target="author_3" id="249" weight="1" />
+      <edge source="user_64" target="author_6" id="250" weight="1" />
+      <edge source="user_65" target="author_12" id="251" weight="1" />
+      <edge source="user_65" target="author_2" id="252" weight="1" />
+      <edge source="user_65" target="author_3" id="253" weight="1" />
+      <edge source="user_65" target="author_5" id="254" weight="1" />
+      <edge source="user_65" target="author_6" id="255" weight="2" />
+      <edge source="user_65" target="author_9" id="256" weight="1" />
+      <edge source="user_66" target="author_12" id="257" weight="2" />
+      <edge source="user_66" target="author_4" id="258" weight="2" />
+      <edge source="user_66" target="author_9" id="259" weight="1" />
+      <edge source="user_67" target="author_2" id="260" weight="1" />
+      <edge source="user_67" target="author_4" id="261" weight="3" />
+      <edge source="user_67" target="author_9" id="262" weight="1" />
+      <edge source="user_68" target="author_14" id="263" weight="2" />
+      <edge source="user_68" target="author_2" id="264" weight="1" />
+      <edge source="user_68" target="author_5" id="265" weight="1" />
+      <edge source="user_68" target="author_6" id="266" weight="2" />
+      <edge source="user_69" target="author_10" id="267" weight="1" />
+      <edge source="user_69" target="author_12" id="268" weight="1" />
+      <edge source="user_69" target="author_3" id="269" weight="2" />
+      <edge source="user_69" target="author_4" id="270" weight="1" />
+      <edge source="user_69" target="author_5" id="271" weight="1" />
+      <edge source="user_69" target="author_7" id="272" weight="1" />
+      <edge source="user_69" target="author_9" id="273" weight="1" />
+      <edge source="user_7" target="author_10" id="274" weight="2" />
+      <edge source="user_7" target="author_13" id="275" weight="1" />
+      <edge source="user_7" target="author_2" id="276" weight="1" />
+      <edge source="user_7" target="author_5" id="277" weight="1" />
+      <edge source="user_7" target="author_7" id="278" weight="1" />
+      <edge source="user_70" target="author_1" id="279" weight="1" />
+      <edge source="user_70" target="author_13" id="280" weight="1" />
+      <edge source="user_70" target="author_2" id="281" weight="1" />
+      <edge source="user_70" target="author_4" id="282" weight="1" />
+      <edge source="user_70" target="author_5" id="283" weight="2" />
+      <edge source="user_71" target="author_10" id="284" weight="1" />
+      <edge source="user_71" target="author_11" id="285" weight="1" />
+      <edge source="user_71" target="author_13" id="286" weight="1" />
+      <edge source="user_71" target="author_15" id="287" weight="1" />
+      <edge source="user_71" target="author_2" id="288" weight="1" />
+      <edge source="user_71" target="author_3" id="289" weight="1" />
+      <edge source="user_71" target="author_4" id="290" weight="1" />
+      <edge source="user_72" target="author_3" id="291" weight="1" />
+      <edge source="user_72" target="author_7" id="292" weight="1" />
+      <edge source="user_72" target="author_9" id="293" weight="1" />
+      <edge source="user_73" target="author_2" id="294" weight="1" />
+      <edge source="user_73" target="author_3" id="295" weight="1" />
+      <edge source="user_73" target="author_4" id="296" weight="1" />
+      <edge source="user_73" target="author_5" id="297" weight="1" />
+      <edge source="user_73" target="author_7" id="298" weight="1" />
+      <edge source="user_73" target="author_9" id="299" weight="1" />
+      <edge source="user_74" target="author_2" id="300" weight="1" />
+      <edge source="user_74" target="author_4" id="301" weight="2" />
+      <edge source="user_74" target="author_7" id="302" weight="2" />
+      <edge source="user_74" target="author_8" id="303" weight="1" />
+      <edge source="user_75" target="author_4" id="304" weight="2" />
+      <edge source="user_75" target="author_5" id="305" weight="2" />
+      <edge source="user_76" target="author_3" id="306" weight="1" />
+      <edge source="user_76" target="author_9" id="307" weight="1" />
+      <edge source="user_77" target="author_1" id="308" weight="1" />
+      <edge source="user_77" target="author_3" id="309" weight="1" />
+      <edge source="user_77" target="author_9" id="310" weight="1" />
+      <edge source="user_78" target="author_1" id="311" weight="1" />
+      <edge source="user_78" target="author_3" id="312" weight="2" />
+      <edge source="user_78" target="author_9" id="313" weight="1" />
+      <edge source="user_79" target="author_10" id="314" weight="1" />
+      <edge source="user_79" target="author_13" id="315" weight="1" />
+      <edge source="user_79" target="author_3" id="316" weight="1" />
+      <edge source="user_8" target="author_10" id="317" weight="1" />
+      <edge source="user_8" target="author_11" id="318" weight="1" />
+      <edge source="user_8" target="author_2" id="319" weight="1" />
+      <edge source="user_9" target="author_1" id="320" weight="1" />
+      <edge source="user_9" target="author_4" id="321" weight="2" />
+      <edge source="user_9" target="author_5" id="322" weight="1" />
+      <edge source="user_9" target="author_9" id="323" weight="1" />
+    </edges>
+  </graph>
+</gexf>

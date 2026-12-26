@@ -1,0 +1,722 @@
+"""PulseNet — Social Network & Topic Explorer (Streamlit Application)."""
+
+from __future__ import annotations
+
+import json
+import random
+from datetime import datetime, timedelta
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from src.community_engine import run_community_detection, run_hyperparameter_tuning
+from src.config import (
+    APP_ICON,
+    APP_NAME,
+    APP_TAGLINE,
+    DEFAULT_CUSTOM_STOPWORDS,
+    DEFAULT_DRIVE_FOLDER_NAME,
+    DEFAULT_PROTECTED_TERMS,
+)
+from src.data_loader import (
+    extract_date_range,
+    guess_column_mapping,
+    list_csv_in_zip,
+    load_dataset,
+)
+from src.drive_storage import StorageManager
+from src.graph_visualizer import HAS_FA2, render_sna_graph
+from src.network_engine import (
+    build_retweet_graph,
+    compute_network_overview,
+    graph_to_gexf_bytes,
+)
+from src.ui_components import (
+    inject_custom_css,
+    render_kpi_grid,
+    run_with_progress,
+    show_google_auth_modal,
+)
+from src.wordcloud_engine import extract_and_generate_wordcloud
+
+
+st.set_page_config(
+    page_title=f"{APP_NAME} — {APP_TAGLINE}",
+    page_icon=APP_ICON,
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+inject_custom_css()
+
+
+def _create_demo_dataset(n_rows: int = 400) -> tuple[pd.DataFrame, dict]:
+    """Generate a synthetic retweet dataset so users can explore PulseNet immediately."""
+    random.seed(42)
+    authors = [f"author_{i}" for i in range(1, 16)]
+    retweeters = [f"user_{i}" for i in range(1, 80)]
+    sample_texts = [
+        "Penanganan karhutla di Kalimantan Tengah butuh aksi cepat dan koordinasi BPBD",
+        "Kabut asap karhutla makin tebal pagi ini, stay safe untuk semua warga sekitar",
+        "Relawan dan tim BNPB terus berupaya memadamkan titik api karhutla di lahan gambut",
+        "Edukasi cegah karhutla harus dimulai dari masyarakat dan pemerintah daerah",
+        "Pantauan satelit BMKG menunjukkan peningkatan hotspot di beberapa wilayah",
+        "Turut duka bagi warga terdampak asap, semoga hujan segera turun meredakan karhutla",
+    ]
+    base_time = datetime(2026, 9, 1, 8, 0, 0)
+    rows = []
+    for i in range(n_rows):
+        author = random.choices(authors, weights=[15 - j for j in range(15)], k=1)[0]
+        retweeter = random.choice(retweeters)
+        ts = (base_time + timedelta(hours=i * 2)).strftime("%a %b %d %H:%M:%S +0000 %Y")
+        rows.append(
+            {
+                "id_str": str(2100000000000 + (i // 3)),
+                "created_at_x": ts,
+                "full_text": random.choice(sample_texts),
+                "username": author,
+                "screen_name": retweeter,
+                "followers": random.randint(1000, 50000),
+                "followers_count": random.randint(50, 5000),
+            }
+        )
+    df = pd.DataFrame(rows)
+    meta = {
+        "filename": "demo_karhutla_retweets.csv",
+        "csv_name": "demo_karhutla_retweets.csv",
+        "original_rows": len(df),
+        "rows": len(df),
+        "duplicates_removed": 0,
+        "columns": len(df.columns),
+        "column_names": list(df.columns),
+    }
+    return df, meta
+
+
+def _get_storage_manager() -> StorageManager:
+    return StorageManager(
+        creds=st.session_state.get("gdrive_creds"),
+        drive_folder_name=st.session_state.get("gdrive_folder", DEFAULT_DRIVE_FOLDER_NAME),
+    )
+
+
+def _get_or_build_graph(df: pd.DataFrame, col_map: dict, directed: bool, min_weight: int, remove_loops: bool):
+    """Build or retrieve cached NetworkX graph for the current graph settings."""
+    cache_key = (
+        id(df),
+        col_map.get("source"),
+        col_map.get("target"),
+        col_map.get("source_followers"),
+        col_map.get("target_followers"),
+        directed,
+        min_weight,
+        remove_loops,
+    )
+    if st.session_state.get("graph_cache_key") != cache_key:
+        G, edges_df = build_retweet_graph(
+            df,
+            source_col=col_map["source"],
+            target_col=col_map["target"],
+            source_followers_col=col_map.get("source_followers"),
+            target_followers_col=col_map.get("target_followers"),
+            directed=directed,
+            min_weight=min_weight,
+            remove_self_loops=remove_loops,
+        )
+        st.session_state["graph_cache_key"] = cache_key
+        st.session_state["graph_obj"] = G
+        st.session_state["edges_df"] = edges_df
+    return st.session_state["graph_obj"], st.session_state["edges_df"]
+
+
+# ==============================================================================
+# SIDEBAR: BRANDING, GOOGLE DRIVE AUTH, DATASET UPLOAD & COLUMN MAPPING
+# ==============================================================================
+with st.sidebar:
+    st.markdown(f"## {APP_ICON} {APP_NAME}")
+    st.caption(APP_TAGLINE)
+
+    storage = _get_storage_manager()
+    if storage.is_drive_connected:
+        user_info = st.session_state.get("gdrive_user") or {}
+        st.markdown('<span class="pulsenet-badge-ok">Google Drive Connected</span>', unsafe_allow_html=True)
+        st.caption(f"Account: {user_info.get('emailAddress', 'Authorized')}")
+        if st.button("Google Drive Settings", use_container_width=True):
+            show_google_auth_modal()
+    else:
+        st.markdown('<span class="pulsenet-badge-local">Local Storage Mode</span>', unsafe_allow_html=True)
+        if st.button("Connect Google Drive", type="primary", use_container_width=True):
+            show_google_auth_modal()
+
+    st.divider()
+    st.subheader("1. Dataset Input")
+
+    source_options = ["Upload CSV / ZIP"]
+    if storage.is_drive_connected:
+        source_options.append("Load from Google Drive")
+
+    data_source = st.radio("Source", source_options, label_visibility="collapsed")
+    dedup_enabled = st.checkbox("Remove duplicate rows", value=True, help="Deduplicates by tweet ID + retweeter when available.")
+
+    if data_source == "Upload CSV / ZIP":
+        uploaded = st.file_uploader(
+            "Upload dataset (.csv or .zip)",
+            type=["csv", "zip"],
+            help="Supports raw CSV or ZIP archives containing a CSV file.",
+        )
+        if uploaded is not None:
+            file_bytes = uploaded.getvalue()
+            selected_member = None
+            if uploaded.name.lower().endswith(".zip"):
+                members = list_csv_in_zip(file_bytes)
+                if len(members) > 1:
+                    selected_member = st.selectbox("Select CSV inside ZIP", members)
+                elif len(members) == 1:
+                    selected_member = members[0]
+
+            file_sig = (uploaded.name, len(file_bytes), selected_member, dedup_enabled)
+            if st.session_state.get("loaded_file_sig") != file_sig:
+                try:
+                    df_loaded, meta_loaded = run_with_progress(
+                        "Loading dataset",
+                        lambda cb: load_dataset(
+                            file_bytes,
+                            uploaded.name,
+                            selected_csv_in_zip=selected_member,
+                            deduplicate=dedup_enabled,
+                            progress_callback=cb,
+                        ),
+                    )
+                    st.session_state["df"] = df_loaded
+                    st.session_state["meta"] = meta_loaded
+                    st.session_state["loaded_file_sig"] = file_sig
+                    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
+                    st.session_state["graph_cache_key"] = None
+                except Exception as exc:
+                    st.error(f"Failed to load dataset: {exc}")
+    else:
+        drive_files = storage.list_drive_datasets()
+        if not drive_files:
+            st.info("No CSV or ZIP files found in your Google Drive.")
+        else:
+            file_labels = {f"{f['name']}": f for f in drive_files}
+            chosen_name = st.selectbox("Select file from Google Drive", list(file_labels.keys()))
+            if st.button("Load Selected Drive File", use_container_width=True):
+                chosen_file = file_labels[chosen_name]
+                try:
+                    raw_bytes = run_with_progress(
+                        f"Downloading {chosen_name}",
+                        lambda cb: (cb(0.3, "Downloading from Google Drive..."), storage.download_drive_file(chosen_file["id"]))[1],
+                    )
+                    df_loaded, meta_loaded = run_with_progress(
+                        "Parsing dataset",
+                        lambda cb: load_dataset(raw_bytes, chosen_name, deduplicate=dedup_enabled, progress_callback=cb),
+                    )
+                    st.session_state["df"] = df_loaded
+                    st.session_state["meta"] = meta_loaded
+                    st.session_state["loaded_file_sig"] = (chosen_name, len(raw_bytes), None, dedup_enabled)
+                    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
+                    st.session_state["graph_cache_key"] = None
+                except Exception as exc:
+                    st.error(f"Failed to load from Drive: {exc}")
+
+    # Column Mapping Expander
+    if "df" in st.session_state:
+        st.divider()
+        with st.expander("2. Column Mapping", expanded=False):
+            cols = st.session_state["meta"]["column_names"]
+            none_opt = ["(None)"] + cols
+            cur_map = st.session_state.get("col_map", guess_column_mapping(cols))
+
+            def _idx(col_name: str | None) -> int:
+                return none_opt.index(col_name) if col_name in cols else 0
+
+            cur_map["text"] = st.selectbox("Text Column (WordCloud)", none_opt, index=_idx(cur_map.get("text")))
+            cur_map["source"] = st.selectbox("Source / Retweeter", none_opt, index=_idx(cur_map.get("source")))
+            cur_map["target"] = st.selectbox("Target / Author", none_opt, index=_idx(cur_map.get("target")))
+            cur_map["created_at"] = st.selectbox("Timestamp Column", none_opt, index=_idx(cur_map.get("created_at")))
+            cur_map["source_followers"] = st.selectbox("Source Followers", none_opt, index=_idx(cur_map.get("source_followers")))
+            cur_map["target_followers"] = st.selectbox("Target Followers", none_opt, index=_idx(cur_map.get("target_followers")))
+
+            st.session_state["col_map"] = {
+                k: (None if v == "(None)" else v) for k, v in cur_map.items()
+            }
+
+
+# ==============================================================================
+# MAIN CONTENT AREA
+# ==============================================================================
+st.title(f"{APP_ICON} {APP_NAME}: {APP_TAGLINE}")
+
+if "df" not in st.session_state:
+    st.markdown(
+        """
+        Upload a **CSV** or **ZIP** social-media interaction dataset in the sidebar to begin,
+        or try the built-in sample dataset right away.
+        """
+    )
+    col_a, col_b, col_c, col_d = st.columns(4)
+    col_a.info("**1. WordCloud**\n\nExtract keywords with YAKE & Indonesian stemming (Sastrawi).")
+    col_b.info("**2. Network Overview**\n\nInspect density, clustering, cohesion, and top central actors.")
+    col_c.info("**3. Communities**\n\nCompare Leiden, Infomap, & Louvain with hyperparameter tuning.")
+    col_d.info("**4. SNA Graph**\n\nRender K-Core ForceAtlas2 + Datashader network visualizations.")
+
+    if st.button("Load Sample Demo Dataset", type="primary"):
+        demo_df, demo_meta = _create_demo_dataset()
+        st.session_state["df"] = demo_df
+        st.session_state["meta"] = demo_meta
+        st.session_state["col_map"] = guess_column_mapping(demo_meta["column_names"])
+        st.session_state["graph_cache_key"] = None
+        st.rerun()
+    st.stop()
+
+
+df = st.session_state["df"]
+meta = st.session_state["meta"]
+col_map = st.session_state["col_map"]
+
+date_min, date_max = (None, None)
+if col_map.get("created_at"):
+    date_min, date_max = extract_date_range(df, col_map["created_at"])
+
+date_range_str = (
+    f"{date_min.strftime('%Y-%m-%d')} → {date_max.strftime('%Y-%m-%d')}"
+    if date_min is not None and date_max is not None
+    else "N/A"
+)
+
+render_kpi_grid(
+    [
+        ("Active Rows", f"{meta['rows']:,}"),
+        ("Duplicates Removed", f"{meta['duplicates_removed']:,}"),
+        ("Date Range", date_range_str),
+        ("Columns", f"{meta['columns']}"),
+    ],
+    columns=4,
+)
+
+with st.expander(f"Dataset Preview — {meta['csv_name']}", expanded=False):
+    st.dataframe(df.head(50), use_container_width=True)
+
+tab_wc, tab_overview, tab_comm, tab_graph = st.tabs(
+    [
+        "☁️ WordCloud & Keywords",
+        "📊 Network Overview",
+        "🧩 Network Communities",
+        "🕸️ SNA Graph",
+    ]
+)
+
+
+# ==============================================================================
+# TAB 1: WORDCLOUD & KEYWORDS
+# ==============================================================================
+with tab_wc:
+    st.subheader("Keyword Extraction & WordCloud")
+    if not col_map.get("text"):
+        st.warning("Please select a **Text Column** under *Column Mapping* in the sidebar.")
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+        wc_lang = c1.selectbox("Language", ["id", "en", "ms"], index=0)
+        wc_ngram = c2.slider("Max N-gram Size", 1, 3, 2)
+        wc_num_kw = c3.slider("Keywords per Tweet", 1, 5, 1)
+        wc_dedup_lim = c4.slider("YAKE Dedup Threshold", 0.1, 1.0, 0.8, 0.05)
+
+        c5, c6, c7, c8 = st.columns(4)
+        wc_use_yake = c5.checkbox("Use YAKE Extractor", value=True, help="Uncheck for faster raw word frequency.")
+        wc_use_stem = c6.checkbox("Sastrawi Stemming", value=True)
+        wc_max_words = c7.slider("Max Words in Cloud", 30, 300, 150, 10)
+        wc_max_rows = c8.number_input("Max Unique Texts (0 = All)", min_value=0, value=0, step=1000)
+
+        with st.expander("Appearance & Custom Stopwords / Protected Terms", expanded=False):
+            a1, a2, a3, a4 = st.columns(4)
+            wc_width = a1.number_input("Width (px)", 400, 2400, 1000, 100)
+            wc_height = a2.number_input("Height (px)", 300, 1600, 500, 100)
+            wc_bg = a3.selectbox("Background Color", ["white", "black", "#0F172A"])
+            wc_cmap = a4.selectbox("Colormap", ["viridis", "plasma", "inferno", "coolwarm", "Blues", "YlGnBu"])
+
+            stop_text = st.text_area(
+                "Custom Stopwords (comma-separated)",
+                value=", ".join(DEFAULT_CUSTOM_STOPWORDS),
+                height=90,
+            )
+            prot_text = st.text_area(
+                "Protected Terms (never stemmed, comma-separated)",
+                value=", ".join(DEFAULT_PROTECTED_TERMS),
+                height=70,
+            )
+
+        if st.button("Generate WordCloud", type="primary", key="btn_wc"):
+            custom_sw = [w.strip() for w in stop_text.split(",") if w.strip()]
+            prot_terms = [w.strip() for w in prot_text.split(",") if w.strip()]
+            try:
+                wc_res = run_with_progress(
+                    "Generating WordCloud",
+                    lambda cb: extract_and_generate_wordcloud(
+                        df=df,
+                        text_column=col_map["text"],
+                        language=wc_lang,
+                        max_ngram_size=wc_ngram,
+                        dedup_lim=wc_dedup_lim,
+                        num_keywords=wc_num_kw,
+                        use_yake=wc_use_yake,
+                        use_stemming=wc_use_stem,
+                        custom_stopwords=custom_sw,
+                        protected_terms=prot_terms,
+                        max_rows=int(wc_max_rows) if wc_max_rows > 0 else None,
+                        wc_width=int(wc_width),
+                        wc_height=int(wc_height),
+                        wc_max_words=int(wc_max_words),
+                        wc_background_color=wc_bg,
+                        wc_colormap=wc_cmap,
+                        progress_callback=cb,
+                    ),
+                )
+                st.session_state["wc_res"] = wc_res
+                msg = storage.save_bytes("wordcloud.png", wc_res["image_bytes"], "image/png")
+                st.toast(msg)
+            except Exception as exc:
+                st.error(f"WordCloud generation failed: {exc}")
+
+        if "wc_res" in st.session_state:
+            wc_res = st.session_state["wc_res"]
+            st.caption(f"Processed **{wc_res['unique_texts']:,}** unique text entries.")
+            col_img, col_tbl = st.columns([3, 2])
+            with col_img:
+                st.image(wc_res["image_bytes"], use_container_width=True)
+                st.download_button(
+                    "Download WordCloud PNG",
+                    data=wc_res["image_bytes"],
+                    file_name="wordcloud.png",
+                    mime="image/png",
+                )
+            with col_tbl:
+                fig_bar = px.bar(
+                    wc_res["top_words_df"].head(15).iloc[::-1],
+                    x="Frequency",
+                    y="Keyword",
+                    orientation="h",
+                    title="Top 15 Keywords",
+                )
+                fig_bar.update_layout(height=420, margin=dict(l=10, r=10, t=40, b=10))
+                st.plotly_chart(fig_bar, use_container_width=True)
+                st.download_button(
+                    "Download Keywords CSV",
+                    data=wc_res["top_words_df"].to_csv(index=False).encode("utf-8"),
+                    file_name="top_keywords.csv",
+                    mime="text/csv",
+                )
+
+
+# ==============================================================================
+# TAB 2: NETWORK OVERVIEW & CENTRALITY
+# ==============================================================================
+with tab_overview:
+    st.subheader("Network Overview & Centrality Analysis")
+    if not col_map.get("source") or not col_map.get("target"):
+        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+    else:
+        g1, g2, g3, g4 = st.columns(4)
+        net_directed = g1.checkbox("Directed Graph", value=True)
+        net_min_weight = g2.number_input("Min Edge Weight", min_value=1, value=1, step=1)
+        net_remove_loops = g3.checkbox("Remove Self-Loops", value=False)
+        net_top_n = g4.slider("Top N Actors", 5, 50, 10)
+
+        with st.expander("Centrality & Caching Parameters", expanded=False):
+            p1, p2, p3, p4 = st.columns(4)
+            bet_k = p1.slider("Betweenness Sample (k)", 0, 1000, 500, 50, help="0 skips betweenness for speed.")
+            eig_iter = p2.number_input("Eigenvector Max Iter", 500, 20000, 5000, 500)
+            calc_close = p3.checkbox("Compute Closeness Centrality", value=False, help="Can be slow on very large graphs.")
+            use_cache = p4.checkbox("Load from Drive/Local Cache if available", value=False)
+
+        if st.button("Compute Network Overview", type="primary", key="btn_overview"):
+            try:
+                cached_summary = storage.load_bytes("network_summary.json") if use_cache else None
+                cached_actors = storage.load_bytes("top10_node_metrics.csv") if use_cache else None
+
+                G, edges_df = _get_or_build_graph(df, col_map, net_directed, int(net_min_weight), net_remove_loops)
+
+                if cached_summary and cached_actors:
+                    st.info("Loaded Network Overview from cached storage.")
+                    st.session_state["overview_res"] = {
+                        "summary": json.loads(cached_summary.decode("utf-8")),
+                        "top_actors": pd.read_csv(pd.io.common.BytesIO(cached_actors)),
+                        "top_outdegree": None,
+                        "top_eigenvector": None,
+                        "top_closeness": None,
+                    }
+                else:
+                    overview_res = run_with_progress(
+                        "Computing Network Overview",
+                        lambda cb: compute_network_overview(
+                            G,
+                            betweenness_k=int(bet_k),
+                            eigenvector_max_iter=int(eig_iter),
+                            compute_closeness=calc_close,
+                            top_n=int(net_top_n),
+                            progress_callback=cb,
+                        ),
+                    )
+                    st.session_state["overview_res"] = overview_res
+                    storage.save_bytes(
+                        "network_summary.json",
+                        json.dumps(overview_res["summary"], indent=4).encode("utf-8"),
+                        "application/json",
+                    )
+                    storage.save_bytes(
+                        "top10_node_metrics.csv",
+                        overview_res["top_actors"].to_csv(index=False).encode("utf-8"),
+                        "text/csv",
+                    )
+                    storage.save_bytes(
+                        "retweet_network.gexf",
+                        graph_to_gexf_bytes(G),
+                        "application/xml",
+                    )
+                    st.toast("Network Overview saved to storage!")
+            except Exception as exc:
+                st.error(f"Network Overview failed: {exc}")
+
+        if "overview_res" in st.session_state:
+            ov = st.session_state["overview_res"]
+            summary_items = list(ov["summary"].items())
+            render_kpi_grid(summary_items, columns=4)
+
+            st.markdown("### Top Actors")
+            st.dataframe(ov["top_actors"], use_container_width=True)
+
+            sub_cols = st.columns(2)
+            if ov.get("top_outdegree") is not None:
+                with sub_cols[0]:
+                    st.markdown("#### Top Out-Degree (Most Active Retweeters)")
+                    st.dataframe(ov["top_outdegree"], use_container_width=True)
+            if ov.get("top_eigenvector") is not None:
+                with sub_cols[1]:
+                    st.markdown("#### Top Eigenvector (Most Influential)")
+                    st.dataframe(ov["top_eigenvector"], use_container_width=True)
+
+            if ov.get("top_closeness") is not None:
+                st.markdown("#### Top Closeness Centrality")
+                st.dataframe(ov["top_closeness"], use_container_width=True)
+
+            if "edges_df" in st.session_state and "graph_obj" in st.session_state:
+                d1, d2, d3 = st.columns(3)
+                d1.download_button(
+                    "Download Edge List (CSV)",
+                    data=st.session_state["edges_df"].to_csv(index=False).encode("utf-8"),
+                    file_name="retweet_network.csv",
+                    mime="text/csv",
+                )
+                d2.download_button(
+                    "Download Summary (JSON)",
+                    data=json.dumps(ov["summary"], indent=4).encode("utf-8"),
+                    file_name="network_summary.json",
+                    mime="application/json",
+                )
+                d3.download_button(
+                    "Download Graph (GEXF for Gephi)",
+                    data=graph_to_gexf_bytes(st.session_state["graph_obj"]),
+                    file_name="retweet_network.gexf",
+                    mime="application/xml",
+                )
+
+
+# ==============================================================================
+# TAB 3: NETWORK COMMUNITIES & HYPERPARAMETER TUNING
+# ==============================================================================
+with tab_comm:
+    st.subheader("Community Detection & Hyperparameter Tuning")
+    if not col_map.get("source") or not col_map.get("target"):
+        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+    else:
+        selected_algos = st.multiselect(
+            "Algorithms to Compare",
+            options=["Leiden", "Infomap", "Louvain"],
+            default=["Leiden", "Infomap", "Louvain"],
+        )
+
+        c1, c2, c3, c4 = st.columns(4)
+        leiden_obj = c1.selectbox("Leiden Objective", ["modularity", "CPM"])
+        leiden_res = c2.slider("Leiden Resolution", 0.1, 3.0, 1.0, 0.1)
+        infomap_trials = c3.slider("Infomap Trials", 1, 50, 10, 1)
+        louvain_res = c4.slider("Louvain Resolution", 0.1, 3.0, 1.0, 0.1)
+
+        if st.button("Run Community Detection", type="primary", key="btn_comm"):
+            try:
+                G, _ = _get_or_build_graph(df, col_map, True, 1, False)
+                comp_df, dist_map = run_with_progress(
+                    "Running community detection",
+                    lambda cb: run_community_detection(
+                        G,
+                        algorithms=selected_algos,
+                        leiden_obj=leiden_obj,
+                        leiden_resolution=leiden_res,
+                        infomap_trials=infomap_trials,
+                        louvain_resolution=louvain_res,
+                        progress_callback=cb,
+                    ),
+                )
+                st.session_state["comm_comp_df"] = comp_df
+                st.session_state["comm_dist_map"] = dist_map
+                storage.save_bytes(
+                    "community_results_v2.json",
+                    comp_df.to_json(orient="records", indent=4).encode("utf-8"),
+                    "application/json",
+                )
+                st.toast("Community detection results saved!")
+            except Exception as exc:
+                st.error(f"Community detection failed: {exc}")
+
+        if "comm_comp_df" in st.session_state:
+            st.markdown("### Algorithm Comparison")
+            st.dataframe(st.session_state["comm_comp_df"], use_container_width=True)
+
+            dist_map = st.session_state.get("comm_dist_map", {})
+            if dist_map:
+                chosen_dist = st.selectbox("View Community Size Distribution", list(dist_map.keys()))
+                fig_dist = px.bar(
+                    dist_map[chosen_dist],
+                    x="Community_ID",
+                    y="Node_Count",
+                    title=f"Top 20 Communities — {chosen_dist}",
+                )
+                st.plotly_chart(fig_dist, use_container_width=True)
+
+        st.divider()
+        with st.expander("Hyperparameter Tuning Grid (Leiden, Infomap, Louvain)", expanded=False):
+            t1, t2 = st.columns(2)
+            tune_leiden_obj = t1.multiselect("Leiden Objectives", ["modularity", "CPM"], default=["modularity", "CPM"])
+            tune_leiden_res = t2.multiselect("Leiden Resolutions", [0.1, 0.5, 1.0, 1.5, 2.0], default=[0.5, 1.0, 1.5])
+            t3, t4 = st.columns(2)
+            tune_info_trials = t3.multiselect("Infomap Trials", [10, 20, 50], default=[10, 20])
+            tune_louv_res = t4.multiselect("Louvain Resolutions", [0.1, 0.5, 1.0, 1.5, 2.0], default=[0.5, 1.0, 1.5])
+
+            if st.button("Run Hyperparameter Tuning", key="btn_tune"):
+                try:
+                    G, _ = _get_or_build_graph(df, col_map, True, 1, False)
+                    df_tune = run_with_progress(
+                        "Running hyperparameter tuning",
+                        lambda cb: run_hyperparameter_tuning(
+                            G,
+                            leiden_objectives=tune_leiden_obj,
+                            leiden_resolutions=tune_leiden_res,
+                            infomap_trials=tune_info_trials,
+                            louvain_resolutions=tune_louv_res,
+                            progress_callback=cb,
+                        ),
+                    )
+                    st.session_state["df_tune"] = df_tune
+                    storage.save_bytes(
+                        "hyperparameter_tuning_results.csv",
+                        df_tune.to_csv(index=False).encode("utf-8"),
+                        "text/csv",
+                    )
+                    st.toast("Tuning results saved!")
+                except Exception as exc:
+                    st.error(f"Hyperparameter tuning failed: {exc}")
+
+            if "df_tune" in st.session_state:
+                st.dataframe(st.session_state["df_tune"], use_container_width=True)
+                st.download_button(
+                    "Download Tuning Results (CSV)",
+                    data=st.session_state["df_tune"].to_csv(index=False).encode("utf-8"),
+                    file_name="hyperparameter_tuning_results.csv",
+                    mime="text/csv",
+                )
+
+
+# ==============================================================================
+# TAB 4: SNA GRAPH VISUALIZATION
+# ==============================================================================
+with tab_graph:
+    st.subheader("SNA Graph Visualization (K-Core + ForceAtlas2 + Datashader)")
+    if not col_map.get("source") or not col_map.get("target"):
+        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+    else:
+        if not HAS_FA2:
+            st.info("`fa2` / `fa2_modified` is not installed; NetworkX Spring Layout will be used as fallback.")
+
+        v1, v2, v3, v4 = st.columns(4)
+        k_core_val = v1.slider("K-Core Threshold (k)", 1, 25, 2 if meta["rows"] < 2000 else 10)
+        vis_algo = v2.selectbox("Community Coloring", ["Louvain", "Leiden"])
+        top_k_comm = v3.slider("Highlighted Top Communities", 3, 15, 10)
+        vis_bg = v4.selectbox("Canvas Theme", ["Dark (#000000)", "Light (#FFFFFF)"])
+
+        with st.expander("Layout & Rendering Parameters", expanded=False):
+            l1, l2, l3, l4 = st.columns(4)
+            fa2_iter = l1.slider("Layout Iterations", 50, 1000, 300, 50)
+            fa2_scaling = l2.number_input("Scaling Ratio", 1.0, 100.0, 20.0, 1.0)
+            fa2_gravity = l3.number_input("Gravity", 0.01, 5.0, 0.1, 0.05)
+            plot_res = l4.slider("Image Resolution (px)", 600, 2000, 1200, 100)
+
+            r1, r2, r3 = st.columns(3)
+            lin_log = r1.checkbox("LinLog Mode (if supported)", value=False)
+            barnes_hut = r2.checkbox("Barnes-Hut Optimization", value=True)
+            spread_px = r3.slider("Node Spread (px)", 0, 5, 2)
+
+        if st.button("Render SNA Graph", type="primary", key="btn_graph"):
+            try:
+                G, _ = _get_or_build_graph(df, col_map, True, 1, True)
+                graph_res = run_with_progress(
+                    "Rendering SNA Graph",
+                    lambda cb: render_sna_graph(
+                        G,
+                        k_core_val=int(k_core_val),
+                        remove_self_loops=True,
+                        community_algo=vis_algo,
+                        top_k_communities=int(top_k_comm),
+                        iterations=int(fa2_iter),
+                        scaling_ratio=float(fa2_scaling),
+                        gravity=float(fa2_gravity),
+                        lin_log_mode=lin_log,
+                        barnes_hut_optimize=barnes_hut,
+                        plot_size=int(plot_res),
+                        bg_theme=vis_bg,
+                        node_spread_px=int(spread_px),
+                        progress_callback=cb,
+                    ),
+                )
+                st.session_state["graph_res"] = graph_res
+                storage.save_bytes("sna_graph.png", graph_res["image_bytes"], "image/png")
+                storage.save_bytes(
+                    "sna_kcore.gexf",
+                    graph_to_gexf_bytes(graph_res["kcore_graph"]),
+                    "application/xml",
+                )
+                st.toast("SNA Graph saved to storage!")
+            except Exception as exc:
+                st.error(f"SNA Graph rendering failed: {exc}")
+
+        if "graph_res" in st.session_state:
+            gres = st.session_state["graph_res"]
+            st.caption(
+                f"K-Core Nodes: **{gres['kcore_nodes']:,}** | "
+                f"K-Core Edges: **{gres['kcore_edges']:,}** | "
+                f"Layout: **{gres['layout_used']}**"
+            )
+            col_g, col_leg = st.columns([3, 1])
+            with col_g:
+                st.image(gres["image_bytes"], use_container_width=True)
+                d_png, d_gexf = st.columns(2)
+                d_png.download_button(
+                    "Download Graph PNG",
+                    data=gres["image_bytes"],
+                    file_name="sna_graph.png",
+                    mime="image/png",
+                )
+                d_gexf.download_button(
+                    "Download K-Core GEXF",
+                    data=graph_to_gexf_bytes(gres["kcore_graph"]),
+                    file_name="sna_kcore.gexf",
+                    mime="application/xml",
+                )
+            with col_leg:
+                st.markdown("#### Community Legend")
+                for _, row in gres["legend_df"].iterrows():
+                    st.markdown(
+                        f"<div style='display:flex;align-items:center;gap:8px;margin-bottom:6px;'>"
+                        f"<span style='width:14px;height:14px;border-radius:3px;background:{row['Color']};display:inline-block;'></span>"
+                        f"<span><b>{row['Community']}</b> ({row['Nodes']:,} nodes)</span>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
