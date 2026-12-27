@@ -128,84 +128,149 @@ def run_community_detection(
     return pd.DataFrame(results), distributions
 
 
+def parse_number_list(raw: str, cast=float) -> list:
+    """Parse a comma-separated string of numbers (e.g., '0.25, 0.75, 1.2')."""
+    values = []
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        values.append(cast(cleaned))
+    return values
+
+
 def run_hyperparameter_tuning(
     G: nx.Graph,
     leiden_objectives: list[str],
     leiden_resolutions: list[float],
     infomap_trials: list[int],
     louvain_resolutions: list[float],
+    k_core_values: Optional[list[int]] = None,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> pd.DataFrame:
-    """Grid-search hyperparameters across Leiden, Infomap, and Louvain."""
+    """Grid-search hyperparameters (including K-Core filters) across Leiden, Infomap, and Louvain.
+
+    Args:
+        k_core_values: List of k-core thresholds to evaluate. Use `0` for the full graph
+            (no k-core filtering). Defaults to `[0]` when omitted.
+    """
     if progress_callback:
-        progress_callback(0.05, "Preparing graph for hyperparameter tuning...")
+        progress_callback(0.05, "Preparing graph(s) for hyperparameter tuning...")
 
-    g_ig = networkx_to_igraph(G)
-    g_ig_undirected = g_ig.as_undirected(combine_edges="sum") if g_ig.is_directed() else g_ig
+    k_values = k_core_values if k_core_values else [0]
+    # Deduplicate while preserving order
+    k_values = list(dict.fromkeys(int(k) for k in k_values if int(k) >= 0))
+    if not k_values:
+        k_values = [0]
 
-    tasks = []
+    algo_tasks = []
     for obj in leiden_objectives:
         for res in leiden_resolutions:
-            tasks.append(("Leiden", obj, res))
+            algo_tasks.append(("Leiden", obj, float(res)))
     for t in infomap_trials:
-        tasks.append(("Infomap", None, t))
+        algo_tasks.append(("Infomap", None, int(t)))
     for res in louvain_resolutions:
-        tasks.append(("Louvain", None, res))
+        algo_tasks.append(("Louvain", None, float(res)))
 
-    if not tasks:
+    if not algo_tasks:
         raise ValueError("No hyperparameter combinations selected.")
 
+    # Pre-build filtered graphs for each k-core threshold
+    kcore_graphs: list[tuple[int, nx.Graph, Optional[ig.Graph], Optional[ig.Graph]]] = []
+    for k in k_values:
+        if k == 0:
+            G_sub = G
+        else:
+            G_no_loops = G.copy()
+            G_no_loops.remove_edges_from(nx.selfloop_edges(G_no_loops))
+            G_sub = nx.k_core(G_no_loops, k=k)
+        if G_sub.number_of_nodes() == 0 or G_sub.number_of_edges() == 0:
+            kcore_graphs.append((k, G_sub, None, None))
+        else:
+            g_ig = networkx_to_igraph(G_sub)
+            g_ig_undirected = g_ig.as_undirected(combine_edges="sum") if g_ig.is_directed() else g_ig
+            kcore_graphs.append((k, G_sub, g_ig, g_ig_undirected))
+
     tuning_results: list[dict] = []
-    total = len(tasks)
+    total = len(kcore_graphs) * len(algo_tasks)
+    step_idx = 0
 
-    for idx, (algo, obj, val) in enumerate(tasks):
-        if progress_callback:
-            pct = 0.08 + 0.9 * (idx / total)
-            label = f"{algo} ({obj}, res={val})" if obj else f"{algo} ({val})"
-            progress_callback(pct, f"Tuning [{idx + 1}/{total}]: {label}...")
+    for k, G_sub, g_ig, g_ig_undirected in kcore_graphs:
+        k_label = "Full (k=0)" if k == 0 else f"k={k}"
+        n_nodes = G_sub.number_of_nodes()
+        n_edges = G_sub.number_of_edges()
 
-        try:
-            if algo == "Leiden":
-                partition = g_ig.community_leiden(
-                    objective_function=obj,
-                    weights="weight",
-                    resolution=val,
-                    n_iterations=-1,
-                )
-                mod = g_ig.modularity(partition.membership, weights="weight")
-                cov, cond = evaluate_community(partition, g_ig)
-                row_algo = f"Leiden ({obj})"
-                row_param = f"res={val}"
-            elif algo == "Infomap":
-                partition = g_ig.community_infomap(edge_weights="weight", trials=int(val))
-                mod = g_ig.modularity(partition.membership, weights="weight")
-                cov, cond = evaluate_community(partition, g_ig)
-                row_algo = "Infomap"
-                row_param = f"trials={int(val)}"
-            else:  # Louvain
-                partition = g_ig_undirected.community_multilevel(weights="weight", resolution=val)
-                mod = g_ig_undirected.modularity(partition.membership, weights="weight")
-                cov, cond = evaluate_community(partition, g_ig_undirected)
-                row_algo = "Louvain"
-                row_param = f"res={val}"
+        if g_ig is None:
+            for algo, obj, val in algo_tasks:
+                step_idx += 1
+                tuning_results.append({
+                    "K-Core": k_label,
+                    "Nodes": 0,
+                    "Edges": 0,
+                    "Algoritma": f"{algo} ({obj})" if obj else algo,
+                    "Parameter": f"res={val}" if algo != "Infomap" else f"trials={int(val)}",
+                    "Jumlah Komunitas": 0,
+                    "Modularity": 0.0,
+                    "Coverage": 0.0,
+                    "Average Conductance": 1.0,
+                })
+            continue
 
-            tuning_results.append({
-                "Algoritma": row_algo,
-                "Parameter": row_param,
-                "Jumlah Komunitas": len(partition),
-                "Modularity": round(mod, 4),
-                "Coverage": cov,
-                "Average Conductance": cond,
-            })
-        except Exception as exc:
-            tuning_results.append({
-                "Algoritma": f"{algo} ({obj})" if obj else algo,
-                "Parameter": f"val={val} (error: {exc})",
-                "Jumlah Komunitas": 0,
-                "Modularity": 0.0,
-                "Coverage": 0.0,
-                "Average Conductance": 1.0,
-            })
+        for algo, obj, val in algo_tasks:
+            step_idx += 1
+            if progress_callback:
+                pct = 0.08 + 0.9 * (step_idx / max(1, total))
+                label = f"{k_label} | {algo} ({obj}, res={val})" if obj else f"{k_label} | {algo} ({val})"
+                progress_callback(pct, f"Tuning [{step_idx}/{total}]: {label}...")
+
+            try:
+                if algo == "Leiden":
+                    partition = g_ig.community_leiden(
+                        objective_function=obj,
+                        weights="weight",
+                        resolution=val,
+                        n_iterations=-1,
+                    )
+                    mod = g_ig.modularity(partition.membership, weights="weight")
+                    cov, cond = evaluate_community(partition, g_ig)
+                    row_algo = f"Leiden ({obj})"
+                    row_param = f"res={val}"
+                elif algo == "Infomap":
+                    partition = g_ig.community_infomap(edge_weights="weight", trials=int(val))
+                    mod = g_ig.modularity(partition.membership, weights="weight")
+                    cov, cond = evaluate_community(partition, g_ig)
+                    row_algo = "Infomap"
+                    row_param = f"trials={int(val)}"
+                else:  # Louvain
+                    partition = g_ig_undirected.community_multilevel(weights="weight", resolution=val)
+                    mod = g_ig_undirected.modularity(partition.membership, weights="weight")
+                    cov, cond = evaluate_community(partition, g_ig_undirected)
+                    row_algo = "Louvain"
+                    row_param = f"res={val}"
+
+                tuning_results.append({
+                    "K-Core": k_label,
+                    "Nodes": n_nodes,
+                    "Edges": n_edges,
+                    "Algoritma": row_algo,
+                    "Parameter": row_param,
+                    "Jumlah Komunitas": len(partition),
+                    "Modularity": round(mod, 4),
+                    "Coverage": cov,
+                    "Average Conductance": cond,
+                })
+            except Exception as exc:
+                tuning_results.append({
+                    "K-Core": k_label,
+                    "Nodes": n_nodes,
+                    "Edges": n_edges,
+                    "Algoritma": f"{algo} ({obj})" if obj else algo,
+                    "Parameter": f"val={val} (error: {exc})",
+                    "Jumlah Komunitas": 0,
+                    "Modularity": 0.0,
+                    "Coverage": 0.0,
+                    "Average Conductance": 1.0,
+                })
 
     df_tuning = pd.DataFrame(tuning_results)
     if not df_tuning.empty:

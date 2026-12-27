@@ -118,3 +118,113 @@ def test_storage_manager_local(tmp_path):
     assert not sm.is_drive_connected
     sm.save_bytes("hello.txt", b"world")
     assert sm.load_bytes("hello.txt") == b"world"
+
+
+def test_kcore_and_custom_resolution_tuning():
+    from src.community_engine import parse_number_list
+
+    res_list = parse_number_list("0.25, 0.73, 1.0, 1.35", cast=float)
+    assert res_list == [0.25, 0.73, 1.0, 1.35]
+
+    k_list = parse_number_list("0, 2, 5", cast=int)
+    assert k_list == [0, 2, 5]
+
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+    tune_df = run_hyperparameter_tuning(
+        G,
+        leiden_objectives=["modularity"],
+        leiden_resolutions=res_list[:2],
+        infomap_trials=[5],
+        louvain_resolutions=[0.73],
+        k_core_values=[0, 2],
+    )
+    assert len(tune_df) == 2 * (2 + 1 + 1)
+    assert "K-Core" in tune_df.columns
+    assert "Nodes" in tune_df.columns
+    assert set(tune_df["K-Core"].unique()) == {"Full (k=0)", "k=2"}
+
+    # Verify trial parameter parsing and rendering with k=0 / Leiden (CPM) / Infomap
+    from src.graph_visualizer import parse_trial_params
+
+    p_leiden = parse_trial_params("k=2", "Leiden (CPM)", "res=0.73")
+    assert p_leiden == {
+        "k_core_val": 2,
+        "community_algo": "Leiden (CPM)",
+        "resolution": 0.73,
+        "infomap_trials": 10,
+    }
+    p_info = parse_trial_params("Full (k=0)", "Infomap", "trials=20")
+    assert p_info["k_core_val"] == 0 and p_info["infomap_trials"] == 20
+
+    res_full = render_sna_graph(
+        G,
+        k_core_val=p_info["k_core_val"],
+        community_algo=p_info["community_algo"],
+        infomap_trials=p_info["infomap_trials"],
+        iterations=10,
+        plot_size=200,
+    )
+    assert res_full["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
+    assert res_full["kcore_nodes"] == 10
+
+
+def test_research_engine_and_reproducibility():
+    from src.reproducibility import (
+        build_experiment_bundle,
+        compute_dataset_hash,
+        dataframe_to_latex,
+    )
+    from src.research_engine import (
+        compute_multi_seed_stability,
+        compute_pareto_front,
+        compute_role_cartography,
+        evaluate_null_model_baseline,
+        run_nlp_ablation,
+    )
+
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+
+    # Pareto front
+    p_df = pd.DataFrame(
+        [
+            {"name": "A", "Modularity": 0.5, "Coverage": 0.8, "Average Conductance": 0.2},
+            {"name": "B", "Modularity": 0.4, "Coverage": 0.7, "Average Conductance": 0.3},
+            {"name": "C", "Modularity": 0.3, "Coverage": 0.9, "Average Conductance": 0.1},
+        ]
+    )
+    p_out = compute_pareto_front(p_df, maximize_cols=["Modularity", "Coverage"], minimize_cols=["Average Conductance"])
+    assert p_out.loc[p_out["name"] == "A", "Summary"].iloc[0].startswith("Pareto · Best Modularity")
+    assert p_out.loc[p_out["name"] == "B", "Summary"].iloc[0].startswith("Dominated by #")
+    assert p_out.loc[p_out["name"] == "C", "Summary"].iloc[0].startswith("Pareto · Best Coverage & Lowest Avg Conductance")
+
+    # Null model
+    nm = evaluate_null_model_baseline(G, observed_modularity=0.4, n_random=3)
+    assert "z_score" in nm and "empirical_p" in nm
+
+    # Multi-seed stability
+    stb = compute_multi_seed_stability(G, algorithm="Leiden", resolution=0.75, n_runs=3)
+    assert 0.0 <= stb["mean_nmi"] <= 1.0
+
+    # Role cartography
+    roles_df, roles_summary = compute_role_cartography(G)
+    assert not roles_df.empty and not roles_summary.empty
+    assert {"Z_Score", "Participation_Coeff", "Role"}.issubset(roles_df.columns)
+
+    # NLP ablation
+    ab_df, ab_top = run_nlp_ablation(df, text_column="full_text", max_rows=50)
+    assert len(ab_df) == 4
+    assert len(ab_top) == 4
+
+    # Reproducibility bundle
+    ds_hash = compute_dataset_hash(df)
+    assert len(ds_hash) == 64
+    tex = dataframe_to_latex(ab_df, "Ablation", "tab:ablation")
+    assert "\\begin{table}" in tex
+    bundle = build_experiment_bundle(
+        manifest={"dataset_filename": "sample.csv", "dataset_sha256": ds_hash},
+        tables={"ablation": ab_df},
+        latex_tables={"ablation": tex},
+    )
+    assert zipfile.is_zipfile(io.BytesIO(bundle))

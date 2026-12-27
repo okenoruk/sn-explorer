@@ -2,25 +2,25 @@
     {
         "Algoritma":"Leiden",
         "Parameter":"obj=modularity, res=1.0",
-        "Jumlah Komunitas":730,
-        "Modularity Score":0.3084,
-        "Coverage":0.4245,
-        "Average Conductance":0.963
+        "Jumlah Komunitas":120,
+        "Modularity Score":0.3707,
+        "Coverage":0.5715,
+        "Average Conductance":0.5846
     },
     {
         "Algoritma":"Infomap",
         "Parameter":"trials=10",
-        "Jumlah Komunitas":353,
-        "Modularity Score":0.1343,
-        "Coverage":0.8247,
-        "Average Conductance":0.5443
+        "Jumlah Komunitas":290,
+        "Modularity Score":0.374,
+        "Coverage":0.5401,
+        "Average Conductance":0.538
     },
     {
         "Algoritma":"Louvain",
         "Parameter":"res=1.0",
-        "Jumlah Komunitas":32,
-        "Modularity Score":0.2888,
-        "Coverage":0.4208,
-        "Average Conductance":0.3418
+        "Jumlah Komunitas":51,
+        "Modularity Score":0.392,
+        "Coverage":0.5184,
+        "Average Conductance":0.1706
     }
 ]

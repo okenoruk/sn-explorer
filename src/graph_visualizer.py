@@ -28,11 +28,34 @@ except ImportError:
         HAS_FA2 = False
 
 
+def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> dict:
+    """Parse a hyperparameter tuning table row into `render_sna_graph` arguments."""
+    import re
+
+    k_match = re.search(r"k=(\d+)", str(k_core_label))
+    k_val = int(k_match.group(1)) if k_match else 0
+
+    res_match = re.search(r"res=([0-9.]+)", str(param_label))
+    resolution = float(res_match.group(1)) if res_match else 1.0
+
+    trials_match = re.search(r"trials=(\d+)", str(param_label))
+    infomap_trials = int(trials_match.group(1)) if trials_match else 10
+
+    return {
+        "k_core_val": k_val,
+        "community_algo": str(algo_label),
+        "resolution": resolution,
+        "infomap_trials": infomap_trials,
+    }
+
+
 def render_sna_graph(
     G: nx.Graph,
     k_core_val: int = 10,
     remove_self_loops: bool = True,
     community_algo: str = "Louvain",
+    resolution: float = 1.0,
+    infomap_trials: int = 10,
     top_k_communities: int = 10,
     iterations: int = 300,
     scaling_ratio: float = 20.0,
@@ -46,6 +69,9 @@ def render_sna_graph(
 ) -> dict:
     """Filter graph to K-Core, compute layout & communities, and render with Datashader.
 
+    Supports `k_core_val=0` for the full unfiltered graph and community algorithms:
+    `Louvain`, `Leiden`, `Leiden (modularity)`, `Leiden (CPM)`, and `Infomap`.
+
     Returns:
         Dictionary with:
         - `image_bytes`: PNG bytes of the rendered graph
@@ -56,13 +82,16 @@ def render_sna_graph(
         - `layout_used`: Name of layout engine used
     """
     if progress_callback:
-        progress_callback(0.08, f"Filtering graph with K-Core (k={k_core_val})...")
+        if k_core_val <= 0:
+            progress_callback(0.08, "Preparing full graph (no K-Core filter)...")
+        else:
+            progress_callback(0.08, f"Filtering graph with K-Core (k={k_core_val})...")
 
     work = G.copy()
     if remove_self_loops:
         work.remove_edges_from(nx.selfloop_edges(work))
 
-    G_kcore = nx.k_core(work, k=k_core_val)
+    G_kcore = work if k_core_val <= 0 else nx.k_core(work, k=k_core_val)
     n_nodes = G_kcore.number_of_nodes()
     n_edges = G_kcore.number_of_edges()
 
@@ -75,13 +104,24 @@ def render_sna_graph(
         progress_callback(0.22, f"Detecting communities ({community_algo}) on {n_nodes:,} nodes...")
 
     G_undirected = G_kcore.to_undirected() if G_kcore.is_directed() else G_kcore
+    algo_lower = community_algo.lower()
 
-    if community_algo == "Leiden":
-        g_ig = networkx_to_igraph(G_undirected)
-        part_ig = g_ig.community_leiden(objective_function="modularity", weights="weight")
+    if "leiden" in algo_lower:
+        obj = "CPM" if "cpm" in algo_lower else "modularity"
+        g_ig = networkx_to_igraph(G_kcore)
+        part_ig = g_ig.community_leiden(
+            objective_function=obj,
+            weights="weight",
+            resolution=resolution,
+            n_iterations=-1,
+        )
+        partition = {name: cid for name, cid in zip(g_ig.vs["name"], part_ig.membership)}
+    elif "infomap" in algo_lower:
+        g_ig = networkx_to_igraph(G_kcore)
+        part_ig = g_ig.community_infomap(edge_weights="weight", trials=int(infomap_trials))
         partition = {name: cid for name, cid in zip(g_ig.vs["name"], part_ig.membership)}
     else:
-        partition = community_louvain.best_partition(G_undirected)
+        partition = community_louvain.best_partition(G_undirected, resolution=resolution)
 
     comm_series = pd.Series(partition)
     comm_counts = comm_series.value_counts()

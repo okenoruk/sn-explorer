@@ -10,7 +10,11 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.community_engine import run_community_detection, run_hyperparameter_tuning
+from src.community_engine import (
+    parse_number_list,
+    run_community_detection,
+    run_hyperparameter_tuning,
+)
 from src.config import (
     APP_ICON,
     APP_NAME,
@@ -26,11 +30,23 @@ from src.data_loader import (
     load_dataset,
 )
 from src.drive_storage import StorageManager
-from src.graph_visualizer import HAS_FA2, render_sna_graph
+from src.graph_visualizer import HAS_FA2, parse_trial_params, render_sna_graph
 from src.network_engine import (
     build_retweet_graph,
     compute_network_overview,
     graph_to_gexf_bytes,
+)
+from src.reproducibility import (
+    build_experiment_bundle,
+    compute_dataset_hash,
+    dataframe_to_latex,
+)
+from src.research_engine import (
+    compute_multi_seed_stability,
+    compute_pareto_front,
+    compute_role_cartography,
+    evaluate_null_model_baseline,
+    run_nlp_ablation,
 )
 from src.ui_components import (
     inject_custom_css,
@@ -298,12 +314,13 @@ render_kpi_grid(
 with st.expander(f"Dataset Preview — {meta['csv_name']}", expanded=False):
     st.dataframe(df.head(50), use_container_width=True)
 
-tab_wc, tab_overview, tab_comm, tab_graph = st.tabs(
+tab_wc, tab_overview, tab_comm, tab_graph, tab_research = st.tabs(
     [
         "☁️ WordCloud & Keywords",
         "📊 Network Overview",
         "🧩 Network Communities",
         "🕸️ SNA Graph",
+        "🔬 Research Lab",
     ]
 )
 
@@ -537,9 +554,9 @@ with tab_comm:
 
         c1, c2, c3, c4 = st.columns(4)
         leiden_obj = c1.selectbox("Leiden Objective", ["modularity", "CPM"])
-        leiden_res = c2.slider("Leiden Resolution", 0.1, 3.0, 1.0, 0.1)
-        infomap_trials = c3.slider("Infomap Trials", 1, 50, 10, 1)
-        louvain_res = c4.slider("Louvain Resolution", 0.1, 3.0, 1.0, 0.1)
+        leiden_res = c2.number_input("Leiden Resolution", min_value=0.01, max_value=10.0, value=1.00, step=0.05, format="%.2f")
+        infomap_trials = c3.number_input("Infomap Trials", min_value=1, max_value=100, value=10, step=1)
+        louvain_res = c4.number_input("Louvain Resolution", min_value=0.01, max_value=10.0, value=1.00, step=0.05, format="%.2f")
 
         if st.button("Run Community Detection", type="primary", key="btn_comm"):
             try:
@@ -583,16 +600,39 @@ with tab_comm:
                 st.plotly_chart(fig_dist, use_container_width=True)
 
         st.divider()
-        with st.expander("Hyperparameter Tuning Grid (Leiden, Infomap, Louvain)", expanded=False):
+        with st.expander("Hyperparameter Tuning Grid (K-Core + Resolution)", expanded=False):
+            st.caption("Enter custom comma-separated numbers. Use `0` in **K-Core Thresholds** for the full (unfiltered) graph.")
             t1, t2 = st.columns(2)
             tune_leiden_obj = t1.multiselect("Leiden Objectives", ["modularity", "CPM"], default=["modularity", "CPM"])
-            tune_leiden_res = t2.multiselect("Leiden Resolutions", [0.1, 0.5, 1.0, 1.5, 2.0], default=[0.5, 1.0, 1.5])
-            t3, t4 = st.columns(2)
-            tune_info_trials = t3.multiselect("Infomap Trials", [10, 20, 50], default=[10, 20])
-            tune_louv_res = t4.multiselect("Louvain Resolutions", [0.1, 0.5, 1.0, 1.5, 2.0], default=[0.5, 1.0, 1.5])
+            tune_kcore_raw = t2.text_input(
+                "K-Core Thresholds (0 = Full graph)",
+                value="0, 2, 5" if meta["rows"] < 2000 else "0, 5, 10",
+                help="Comma-separated integers, e.g., 0, 2, 5, 10.",
+            )
+            t3, t4, t5 = st.columns(3)
+            tune_leiden_res_raw = t3.text_input(
+                "Leiden Resolutions",
+                value="0.25, 0.5, 0.75, 1.0, 1.25, 1.5",
+                help="Comma-separated decimals.",
+            )
+            tune_louv_res_raw = t4.text_input(
+                "Louvain Resolutions",
+                value="0.25, 0.5, 0.75, 1.0, 1.25, 1.5",
+                help="Comma-separated decimals.",
+            )
+            tune_info_trials_raw = t5.text_input(
+                "Infomap Trials",
+                value="10, 20",
+                help="Comma-separated integers, e.g., 10, 20, 50.",
+            )
 
             if st.button("Run Hyperparameter Tuning", key="btn_tune"):
                 try:
+                    tune_kcore_vals = parse_number_list(tune_kcore_raw, cast=int)
+                    tune_leiden_res = parse_number_list(tune_leiden_res_raw, cast=float)
+                    tune_louv_res = parse_number_list(tune_louv_res_raw, cast=float)
+                    tune_info_trials = parse_number_list(tune_info_trials_raw, cast=int)
+
                     G, _ = _get_or_build_graph(df, col_map, True, 1, False)
                     df_tune = run_with_progress(
                         "Running hyperparameter tuning",
@@ -602,8 +642,14 @@ with tab_comm:
                             leiden_resolutions=tune_leiden_res,
                             infomap_trials=tune_info_trials,
                             louvain_resolutions=tune_louv_res,
+                            k_core_values=tune_kcore_vals,
                             progress_callback=cb,
                         ),
+                    )
+                    df_tune = compute_pareto_front(
+                        df_tune,
+                        maximize_cols=["Modularity", "Coverage"],
+                        minimize_cols=["Average Conductance"],
                     )
                     st.session_state["df_tune"] = df_tune
                     storage.save_bytes(
@@ -616,13 +662,128 @@ with tab_comm:
                     st.error(f"Hyperparameter tuning failed: {exc}")
 
             if "df_tune" in st.session_state:
-                st.dataframe(st.session_state["df_tune"], use_container_width=True)
-                st.download_button(
-                    "Download Tuning Results (CSV)",
-                    data=st.session_state["df_tune"].to_csv(index=False).encode("utf-8"),
-                    file_name="hyperparameter_tuning_results.csv",
-                    mime="text/csv",
-                )
+                df_t = st.session_state["df_tune"]
+
+                def _kcore_sort_key(label: str) -> int:
+                    import re as _re
+                    m = _re.search(r"k=(\d+)", str(label))
+                    return int(m.group(1)) if m else 0
+
+                def _render_tuning_subtable(sub_df: pd.DataFrame, key_suffix: str) -> None:
+                    sub_clean = sub_df.drop(columns=["Summary"], errors="ignore").reset_index(drop=True)
+                    sub_clean = compute_pareto_front(
+                        sub_clean,
+                        maximize_cols=["Modularity", "Coverage"],
+                        minimize_cols=["Average Conductance"],
+                    )
+                    sub_pareto = int(sub_clean["Summary"].str.startswith("Pareto").sum()) if "Summary" in sub_clean.columns else 0
+                    st.caption(
+                        f"Showing **{len(sub_clean)}** configurations (**{sub_pareto}** Pareto-optimal). "
+                        "Click a row inside the table to select it, then click **Render Selected Trial**."
+                    )
+
+                    selection_event = st.dataframe(
+                        sub_clean,
+                        use_container_width=True,
+                        on_select="rerun",
+                        selection_mode="single-row",
+                        key=f"tune_table_select_{key_suffix}",
+                    )
+
+                    selected_rows = (
+                        selection_event.selection.rows
+                        if selection_event and hasattr(selection_event, "selection")
+                        else []
+                    )
+                    selected_idx = selected_rows[0] if selected_rows else None
+
+                    act1, act2 = st.columns([2, 1])
+                    if selected_idx is not None:
+                        sel_row = sub_clean.iloc[selected_idx]
+                        r_kcore = str(sel_row.get("K-Core", "Full (k=0)"))
+                        r_algo = str(sel_row.get("Algoritma", "Louvain"))
+                        r_param = str(sel_row.get("Parameter", ""))
+                        is_empty = int(sel_row.get("Nodes", 1)) == 0
+                        btn_label = f"Render Trial #{selected_idx + 1} ({r_kcore}, {r_algo}, {r_param})"
+                        if act1.button(
+                            btn_label,
+                            type="primary",
+                            disabled=is_empty,
+                            use_container_width=True,
+                            key=f"btn_render_selected_{key_suffix}",
+                        ):
+                            try:
+                                parsed = parse_trial_params(r_kcore, r_algo, r_param)
+                                G, _ = _get_or_build_graph(df, col_map, True, 1, True)
+                                graph_res = run_with_progress(
+                                    f"Rendering trial #{selected_idx + 1} ({r_kcore}, {r_algo}, {r_param})",
+                                    lambda cb: render_sna_graph(
+                                        G,
+                                        k_core_val=parsed["k_core_val"],
+                                        remove_self_loops=True,
+                                        community_algo=parsed["community_algo"],
+                                        resolution=parsed["resolution"],
+                                        infomap_trials=parsed["infomap_trials"],
+                                        top_k_communities=10,
+                                        iterations=300,
+                                        plot_size=1200,
+                                        bg_theme="Dark (#000000)",
+                                        node_spread_px=2,
+                                        progress_callback=cb,
+                                    ),
+                                )
+                                st.session_state["graph_res"] = graph_res
+                                st.session_state["last_rendered_trial"] = (
+                                    f"Trial #{selected_idx + 1} — {r_kcore} | {r_algo} | {r_param}"
+                                )
+                                st.session_state["switch_to_graph_tab"] = True
+                                storage.save_bytes("sna_graph.png", graph_res["image_bytes"], "image/png")
+                                storage.save_bytes(
+                                    "sna_kcore.gexf",
+                                    graph_to_gexf_bytes(graph_res["kcore_graph"]),
+                                    "application/xml",
+                                )
+                                st.toast(f"Trial #{selected_idx + 1} rendered! Opening SNA Graph tab...")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(f"Failed to render trial #{selected_idx + 1}: {exc}")
+                    else:
+                        act1.button(
+                            "🕸️ Render Selected Trial",
+                            disabled=True,
+                            use_container_width=True,
+                            key=f"btn_render_disabled_{key_suffix}",
+                        )
+
+                    act2.download_button(
+                        "Download CSV",
+                        data=sub_clean.to_csv(index=False).encode("utf-8"),
+                        file_name=f"hyperparameter_tuning_{key_suffix}.csv",
+                        mime="text/csv",
+                        use_container_width=True,
+                        key=f"btn_dl_tune_{key_suffix}",
+                    )
+
+                if "K-Core" in df_t.columns:
+                    unique_kcores = sorted(df_t["K-Core"].dropna().unique().tolist(), key=_kcore_sort_key)
+                else:
+                    unique_kcores = []
+
+                if len(unique_kcores) > 1:
+                    kcore_tabs = st.tabs(unique_kcores)
+                    for k_tab, k_label in zip(kcore_tabs, unique_kcores):
+                        with k_tab:
+                            safe_key = str(k_label).lower().replace(" ", "_").replace("(", "").replace(")", "").replace("=", "")
+                            _render_tuning_subtable(df_t[df_t["K-Core"] == k_label], safe_key)
+                    st.download_button(
+                        "Download All Tuning Results (CSV)",
+                        data=df_t.to_csv(index=False).encode("utf-8"),
+                        file_name="hyperparameter_tuning_results.csv",
+                        mime="text/csv",
+                        key="btn_dl_tune_all",
+                    )
+                else:
+                    _render_tuning_subtable(df_t, "single")
 
 
 # ==============================================================================
@@ -677,6 +838,9 @@ with tab_graph:
                     ),
                 )
                 st.session_state["graph_res"] = graph_res
+                st.session_state["last_rendered_trial"] = (
+                    f"Manual — k={int(k_core_val)} | {vis_algo}"
+                )
                 storage.save_bytes("sna_graph.png", graph_res["image_bytes"], "image/png")
                 storage.save_bytes(
                     "sna_kcore.gexf",
@@ -689,9 +853,11 @@ with tab_graph:
 
         if "graph_res" in st.session_state:
             gres = st.session_state["graph_res"]
+            if st.session_state.get("last_rendered_trial"):
+                st.info(f"**Active Graph:** {st.session_state['last_rendered_trial']}")
             st.caption(
-                f"K-Core Nodes: **{gres['kcore_nodes']:,}** | "
-                f"K-Core Edges: **{gres['kcore_edges']:,}** | "
+                f"Nodes: **{gres['kcore_nodes']:,}** | "
+                f"Edges: **{gres['kcore_edges']:,}** | "
                 f"Layout: **{gres['layout_used']}**"
             )
             col_g, col_leg = st.columns([3, 1])
@@ -720,3 +886,253 @@ with tab_graph:
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+
+
+# ==============================================================================
+# TAB 5: RESEARCH LAB (METHODOLOGICAL BENCHMARKING & REPRODUCIBILITY)
+# ==============================================================================
+with tab_research:
+    st.subheader("Research Lab — Statistical Validation, Cartography & Reproducibility")
+    # st.caption(
+    #     "Publication-ready tools: degree-preserving null-model validation, multi-seed stability (NMI), "
+    #     "Guimerà–Amaral role cartography, Indonesian NLP ablation, and one-click experiment bundle export."
+    # )
+
+    if not col_map.get("source") or not col_map.get("target"):
+        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+    else:
+        # 1. Null-Model Significance Test
+        with st.expander("1. Null-Model Significance Test (Degree-Preserving Rewiring)", expanded=True):
+            nm1, nm2, nm3 = st.columns(3)
+            nm_kcore = nm1.number_input("K-Core Filter (0 = Full)", min_value=0, max_value=50, value=0, step=1, key="nm_kcore")
+            nm_random = nm2.number_input("Random Null Graphs", min_value=3, max_value=50, value=5, step=1, key="nm_random")
+            nm_obs_mod = nm3.number_input("Observed Modularity (0 = Auto Louvain)", min_value=0.0, max_value=1.0, value=0.0, step=0.01, format="%.4f", key="nm_obs_mod")
+
+            if st.button("Run Null-Model Test", key="btn_null_model"):
+                try:
+                    import networkx as _nx
+                    G_base, _ = _get_or_build_graph(df, col_map, True, 1, True)
+                    G_eval = G_base if int(nm_kcore) == 0 else _nx.k_core(G_base, k=int(nm_kcore))
+                    if G_eval.number_of_nodes() == 0:
+                        raise ValueError(f"No nodes satisfy K-Core k={int(nm_kcore)}.")
+
+                    obs_m = float(nm_obs_mod)
+                    if obs_m == 0.0:
+                        from community import community_louvain as _cl
+                        G_u = G_eval.to_undirected()
+                        part_obs = _cl.best_partition(G_u)
+                        obs_m = _cl.modularity(part_obs, G_u)
+
+                    nm_res = run_with_progress(
+                        "Running null-model validation",
+                        lambda cb: evaluate_null_model_baseline(
+                            G_eval,
+                            observed_modularity=obs_m,
+                            n_random=int(nm_random),
+                            progress_callback=cb,
+                        ),
+                    )
+                    st.session_state["nm_res"] = nm_res
+                except Exception as exc:
+                    st.error(f"Null-model validation failed: {exc}")
+
+            if "nm_res" in st.session_state:
+                nm = st.session_state["nm_res"]
+                render_kpi_grid(
+                    [
+                        ("Observed Modularity", f"{nm['observed_modularity']:.4f}"),
+                        ("Null Mean ± Std", f"{nm['null_mean']:.4f} ± {nm['null_std']:.4f}"),
+                        ("Z-Score", f"{nm['z_score']}"),
+                        ("Empirical p-value", f"{nm['empirical_p']:.4f}"),
+                    ],
+                    columns=4,
+                )
+                if nm["significant_at_0_05"]:
+                    st.success("Statistically significant community structure (not explained by degree sequence alone).")
+                else:
+                    st.info("Observed modularity is within the range expected from degree-preserving random graphs.")
+
+        # 2. Multi-Seed Community Stability
+        with st.expander("2. Multi-Seed Community Stability (Mean Pairwise NMI)", expanded=False):
+            st1, st2, st3, st4 = st.columns(4)
+            stb_algo = st1.selectbox("Algorithm", ["Leiden", "Louvain", "Infomap"], key="stb_algo")
+            stb_obj = st2.selectbox("Leiden Objective", ["modularity", "CPM"], key="stb_obj")
+            stb_res = st3.number_input("Resolution", min_value=0.01, max_value=10.0, value=1.00, step=0.05, format="%.2f", key="stb_res")
+            stb_runs = st4.number_input("Repeated Runs", min_value=2, max_value=20, value=4, step=1, key="stb_runs")
+
+            if st.button("Measure Stability (NMI)", key="btn_stability"):
+                try:
+                    G_base, _ = _get_or_build_graph(df, col_map, True, 1, False)
+                    with st.spinner(f"Running {stb_algo} {int(stb_runs)} times..."):
+                        stb_out = compute_multi_seed_stability(
+                            G_base,
+                            algorithm=stb_algo,
+                            leiden_obj=stb_obj,
+                            resolution=float(stb_res),
+                            n_runs=int(stb_runs),
+                        )
+                    st.session_state["stb_out"] = stb_out
+                except Exception as exc:
+                    st.error(f"Stability analysis failed: {exc}")
+
+            if "stb_out" in st.session_state:
+                so = st.session_state["stb_out"]
+                render_kpi_grid(
+                    [
+                        ("Algorithm", so["algorithm"]),
+                        ("Mean NMI ± Std", f"{so['mean_nmi']:.4f} ± {so['std_nmi']:.4f}"),
+                        ("Mean Modularity", f"{so['mean_modularity']:.4f}"),
+                        ("Modularity Std", f"{so['std_modularity']:.4f}"),
+                    ],
+                    columns=4,
+                )
+
+        # 3. Guimerà–Amaral Role Cartography
+        with st.expander("3. Actor Role Cartography (Guimerà–Amaral z–P)", expanded=False):
+            rc_kcore = st.number_input("K-Core Filter (0 = Full)", min_value=0, max_value=50, value=0, step=1, key="rc_kcore")
+            if st.button("Compute Role Cartography", key="btn_cartography"):
+                try:
+                    import networkx as _nx
+                    G_base, _ = _get_or_build_graph(df, col_map, True, 1, True)
+                    G_eval = G_base if int(rc_kcore) == 0 else _nx.k_core(G_base, k=int(rc_kcore))
+                    if G_eval.number_of_nodes() == 0:
+                        raise ValueError(f"No nodes satisfy K-Core k={int(rc_kcore)}.")
+                    with st.spinner("Computing within-module degree (z_i) and participation coefficient (P_i)..."):
+                        roles_df, roles_summary_df = compute_role_cartography(G_eval)
+                    st.session_state["roles_df"] = roles_df
+                    st.session_state["roles_summary_df"] = roles_summary_df
+                except Exception as exc:
+                    st.error(f"Role cartography failed: {exc}")
+
+            if "roles_df" in st.session_state:
+                rdf = st.session_state["roles_df"]
+                rsum = st.session_state["roles_summary_df"]
+                col_sc, col_sm = st.columns([3, 2])
+                with col_sc:
+                    fig_zp = px.scatter(
+                        rdf,
+                        x="Participation_Coeff",
+                        y="Z_Score",
+                        color="Role",
+                        hover_data=["Account", "Community", "Degree"],
+                        title="Guimerà–Amaral Cartography (z_i vs P_i)",
+                    )
+                    fig_zp.add_hline(y=2.5, line_dash="dash", line_color="gray")
+                    st.plotly_chart(fig_zp, use_container_width=True)
+                with col_sm:
+                    st.markdown("#### Role Distribution")
+                    st.dataframe(rsum, use_container_width=True)
+                st.dataframe(rdf.head(50), use_container_width=True)
+
+        # 4. Indonesian NLP Ablation Study
+        with st.expander("4. Indonesian NLP Preprocessing Ablation", expanded=False):
+            if not col_map.get("text"):
+                st.warning("Please select a **Text Column** under *Column Mapping* in the sidebar.")
+            else:
+                ab_max_rows = st.number_input("Max Unique Texts", min_value=50, max_value=10000, value=500, step=50, key="ab_max_rows")
+                if st.button("Run NLP Ablation", key="btn_ablation"):
+                    try:
+                        with st.spinner("Running 4-stage preprocessing ablation..."):
+                            ab_df, ab_top = run_nlp_ablation(
+                                df,
+                                text_column=col_map["text"],
+                                max_rows=int(ab_max_rows),
+                            )
+                        st.session_state["ab_df"] = ab_df
+                        st.session_state["ab_top"] = ab_top
+                    except Exception as exc:
+                        st.error(f"NLP ablation failed: {exc}")
+
+                if "ab_df" in st.session_state:
+                    st.dataframe(st.session_state["ab_df"], use_container_width=True)
+
+        # 5. One-Click Reproducibility Bundle
+        st.divider()
+        st.markdown("### 5. One-Click Reproducibility Bundle")
+        st.write("Package dataset SHA-256 hash, environment metadata, all computed tables (CSV + LaTeX), figures (PNG), and a Markdown summary into a single ZIP archive.")
+
+        if st.button("Build Experiment Bundle (ZIP)", type="primary", key="btn_bundle"):
+            try:
+                ds_hash = compute_dataset_hash(df)
+                tables: dict[str, pd.DataFrame] = {}
+                latex_tables: dict[str, str] = {}
+                figures: dict[str, bytes] = {}
+
+                if "overview_res" in st.session_state:
+                    ov = st.session_state["overview_res"]
+                    tables["top_actors"] = ov["top_actors"]
+                    latex_tables["top_actors"] = dataframe_to_latex(ov["top_actors"], "Top Actors by In-Degree", "tab:top_actors")
+                if "comm_comp_df" in st.session_state:
+                    tables["community_comparison"] = st.session_state["comm_comp_df"]
+                    latex_tables["community_comparison"] = dataframe_to_latex(st.session_state["comm_comp_df"], "Community Detection Comparison", "tab:comm_comp")
+                if "df_tune" in st.session_state:
+                    tables["hyperparameter_tuning"] = st.session_state["df_tune"]
+                    latex_tables["hyperparameter_tuning"] = dataframe_to_latex(st.session_state["df_tune"], "Hyperparameter Tuning Results", "tab:tuning")
+                if "roles_summary_df" in st.session_state:
+                    tables["role_cartography_summary"] = st.session_state["roles_summary_df"]
+                    tables["role_cartography_nodes"] = st.session_state["roles_df"]
+                if "ab_df" in st.session_state:
+                    tables["nlp_ablation"] = st.session_state["ab_df"]
+                    latex_tables["nlp_ablation"] = dataframe_to_latex(st.session_state["ab_df"], "Indonesian NLP Preprocessing Ablation", "tab:ablation")
+
+                if "wc_res" in st.session_state:
+                    figures["wordcloud"] = st.session_state["wc_res"]["image_bytes"]
+                if "graph_res" in st.session_state:
+                    figures["sna_graph"] = st.session_state["graph_res"]["image_bytes"]
+
+                manifest = {
+                    "dataset_filename": meta.get("filename"),
+                    "dataset_sha256": ds_hash,
+                    "rows": meta.get("rows"),
+                    "columns": meta.get("columns"),
+                    "column_mapping": col_map,
+                    "null_model_result": st.session_state.get("nm_res"),
+                    "stability_result": st.session_state.get("stb_out"),
+                }
+
+                bundle_bytes = build_experiment_bundle(
+                    manifest=manifest,
+                    tables=tables,
+                    figures=figures,
+                    latex_tables=latex_tables,
+                )
+                st.session_state["bundle_bytes"] = bundle_bytes
+                st.toast("Experiment bundle ready for download!")
+            except Exception as exc:
+                st.error(f"Failed to build bundle: {exc}")
+
+        if "bundle_bytes" in st.session_state:
+            st.download_button(
+                "Download Experiment Bundle (.zip)",
+                data=st.session_state["bundle_bytes"],
+                file_name="pulsenet_experiment_bundle.zip",
+                mime="application/zip",
+            )
+
+
+# Programmatic tab switch after clicking "Render" on a tuning trial
+if st.session_state.pop("switch_to_graph_tab", False):
+    import streamlit.components.v1 as components
+
+    components.html(
+        """
+        <script>
+        (function() {
+            const trySwitch = () => {
+                const tabs = window.parent.document.querySelectorAll('button[role="tab"]');
+                for (const t of tabs) {
+                    if (t.innerText && t.innerText.includes('SNA Graph')) {
+                        t.click();
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (!trySwitch()) {
+                setTimeout(trySwitch, 150);
+            }
+        })();
+        </script>
+        """,
+        height=0,
+    )
