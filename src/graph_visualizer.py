@@ -10,8 +10,9 @@ import datashader as ds
 from datashader.bundling import connect_edges
 import datashader.transfer_functions as tf
 import networkx as nx
+import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from src.community_engine import networkx_to_igraph
 from src.config import COMMUNITY_PALETTE
@@ -26,6 +27,72 @@ except ImportError:
     except ImportError:
         ForceAtlas2 = None
         HAS_FA2 = False
+
+
+def _hex_to_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    """Convert a '#RRGGBB' hex color string to an RGBA tuple."""
+    h = hex_color.lstrip("#")
+    if len(h) != 6:
+        return (128, 128, 128, alpha)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
+
+
+def _load_label_font(size: int):
+    """Load a crisp TrueType font for node labels, falling back cleanly."""
+    candidates = [
+        "arialbd.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "DejaVuSans.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _build_curved_edges_df(
+    nodes_df: pd.DataFrame,
+    edges_df: pd.DataFrame,
+    curvature: float = 0.18,
+    n_segments: int = 10,
+) -> pd.DataFrame:
+    """Generate NaN-separated quadratic Bézier curve polylines for Datashader."""
+    src_x = nodes_df.loc[edges_df["source"], "x"].to_numpy(dtype=np.float64)
+    src_y = nodes_df.loc[edges_df["source"], "y"].to_numpy(dtype=np.float64)
+    dst_x = nodes_df.loc[edges_df["target"], "x"].to_numpy(dtype=np.float64)
+    dst_y = nodes_df.loc[edges_df["target"], "y"].to_numpy(dtype=np.float64)
+    # Use target community so radial fans around hubs share the hub's color
+    comm_vals = nodes_df.loc[edges_df["target"], "community"].astype(str).to_numpy()
+
+    dx = dst_x - src_x
+    dy = dst_y - src_y
+    cx = (src_x + dst_x) * 0.5 - dy * curvature
+    cy = (src_y + dst_y) * 0.5 + dx * curvature
+
+    t = np.linspace(0.0, 1.0, n_segments + 1)[None, :]  # (1, S+1)
+    omt = 1.0 - t
+
+    xs = (omt ** 2) * src_x[:, None] + 2.0 * omt * t * cx[:, None] + (t ** 2) * dst_x[:, None]
+    ys = (omt ** 2) * src_y[:, None] + 2.0 * omt * t * cy[:, None] + (t ** 2) * dst_y[:, None]
+
+    n_edges = len(edges_df)
+    nan_col = np.full((n_edges, 1), np.nan)
+    xs_sep = np.hstack([xs, nan_col]).ravel()
+    ys_sep = np.hstack([ys, nan_col]).ravel()
+    comm_sep = np.repeat(comm_vals, n_segments + 2)
+
+    df_curves = pd.DataFrame({"x": xs_sep, "y": ys_sep, "community": comm_sep})
+    df_curves["community"] = df_curves["community"].astype("category")
+    return df_curves
 
 
 def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> dict:
@@ -65,6 +132,11 @@ def render_sna_graph(
     plot_size: int = 1200,
     bg_theme: str = "Dark (#000000)",
     node_spread_px: int = 2,
+    show_labels: bool = True,
+    max_labels: int = 60,
+    curved_edges: bool = True,
+    edge_curvature: float = 0.18,
+    color_edges_by_community: bool = True,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> dict:
     """Filter graph to K-Core, compute layout & communities, and render with Datashader.
@@ -208,33 +280,139 @@ def render_sna_graph(
 
     is_dark = "Dark" in bg_theme
     edge_cmap = ["#050515", "#111133", "#222255"] if is_dark else ["#e2e8f0", "#94a3b8", "#475569"]
-    other_color = "#444444" if is_dark else "#94a3b8"
+    other_color = "#555555" if is_dark else "#94a3b8"
     bg_rgba = (0, 0, 0, 255) if is_dark else (255, 255, 255, 255)
-
-    if not edges_df.empty:
-        edges_ds = connect_edges(nodes_df, edges_df)
-        agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count())
-        img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="eq_hist")
-        img_edges_pil = img_edges.to_pil()
-    else:
-        img_edges_pil = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
 
     palette = (COMMUNITY_PALETTE * ((top_k_communities // len(COMMUNITY_PALETTE)) + 1))[:top_k_communities]
     color_key = {f"Comm {cid}": color for cid, color in zip(top_communities, palette)}
     color_key["Other"] = other_color
 
+    # Compute node degrees for sizing nodes and scaling label fonts
+    if G_kcore.is_directed():
+        deg_dict = dict(G_kcore.in_degree(weight="weight"))
+    else:
+        deg_dict = dict(G_kcore.degree(weight="weight"))
+    nodes_df["degree"] = nodes_df.index.map(lambda n: float(deg_dict.get(n, 0.0)))
+    max_deg = max(float(nodes_df["degree"].max()), 1.0)
+
+    if not edges_df.empty:
+        if curved_edges and edge_curvature > 0:
+            edges_ds = _build_curved_edges_df(
+                nodes_df,
+                edges_df,
+                curvature=edge_curvature,
+                n_segments=10,
+            )
+            if color_edges_by_community:
+                agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count_cat("community"))
+                img_edges = tf.shade(agg_edges, color_key=color_key, how="eq_hist", min_alpha=55)
+            else:
+                agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count())
+                img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="eq_hist", min_alpha=60)
+        else:
+            edges_ds = connect_edges(nodes_df, edges_df)
+            agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count())
+            img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="eq_hist")
+        img_edges_pil = img_edges.to_pil()
+    else:
+        img_edges_pil = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
+
     if progress_callback:
-        progress_callback(0.90, "Shading community nodes...")
+        progress_callback(0.86, "Rendering degree-scaled nodes...")
 
-    agg_nodes = cvs.points(nodes_df, x="x", y="y", agg=ds.count_cat("community"))
-    img_nodes = tf.shade(agg_nodes, color_key=color_key, how="eq_hist")
-    if node_spread_px > 0:
-        img_nodes = tf.spread(img_nodes, px=node_spread_px)
-    img_nodes_pil = img_nodes.to_pil()
+    # Coordinate mapping from layout space -> pixel space
+    x0, x1 = x_min - margin_x, x_max + margin_x
+    y0, y1 = y_min - margin_y, y_max + margin_y
+    dx_range = max(x1 - x0, 1e-6)
+    dy_range = max(y1 - y0, 1e-6)
 
-    bg = Image.new("RGBA", img_nodes_pil.size, bg_rgba)
+    def _to_px(x_val: float, y_val: float) -> tuple[float, float]:
+        px = (x_val - x0) / dx_range * (plot_size - 1)
+        py = (1.0 - (y_val - y0) / dy_range) * (plot_size - 1)
+        return px, py
+
+    bg = Image.new("RGBA", (plot_size, plot_size), bg_rgba)
     bg.paste(img_edges_pil, (0, 0), img_edges_pil)
-    bg.paste(img_nodes_pil, (0, 0), img_nodes_pil)
+
+    # Draw degree-scaled community node circles (smaller first, hubs on top)
+    node_layer = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
+    draw_nodes = ImageDraw.Draw(node_layer)
+    base_min_r = max(2.0, float(node_spread_px) + 1.5)
+    base_max_r = max(14.0, plot_size * 0.022)
+    border_rgba = (15, 23, 42, 160) if is_dark else (255, 255, 255, 200)
+
+    nodes_sorted_asc = nodes_df.sort_values(by="degree", ascending=True)
+    for node_id, row in nodes_sorted_asc.iterrows():
+        px, py = _to_px(float(row["x"]), float(row["y"]))
+        norm = np.sqrt(max(float(row["degree"]), 0.0) / max_deg)
+        radius = base_min_r + norm * (base_max_r - base_min_r)
+        fill_rgba = _hex_to_rgba(color_key.get(str(row["community"]), other_color), alpha=230)
+        draw_nodes.ellipse(
+            [px - radius, py - radius, px + radius, py + radius],
+            fill=fill_rgba,
+            outline=border_rgba if radius >= 4.0 else None,
+            width=1,
+        )
+
+    bg.paste(node_layer, (0, 0), node_layer)
+
+    # Draw high-contrast degree-scaled node labels with halo stroke & overlap avoidance
+    if show_labels and max_labels > 0:
+        if progress_callback:
+            progress_callback(0.93, "Placing degree-scaled node labels...")
+
+        label_layer = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
+        draw_labels = ImageDraw.Draw(label_layer)
+
+        # Contrasting text + halo stroke so labels never blend into bg or node colors
+        text_color = (248, 250, 252, 255) if is_dark else (15, 23, 42, 255)
+        halo_color = (0, 0, 0, 240) if is_dark else (255, 255, 255, 240)
+
+        min_font = max(9, int(plot_size * 0.008))
+        max_font = max(24, int(plot_size * 0.028))
+        font_cache: dict[int, object] = {}
+
+        def _get_font(sz: int):
+            if sz not in font_cache:
+                font_cache[sz] = _load_label_font(sz)
+            return font_cache[sz]
+
+        placed_boxes: list[tuple[float, float, float, float]] = []
+        top_label_nodes = nodes_df.sort_values(by="degree", ascending=False).head(int(max_labels))
+
+        for node_id, row in top_label_nodes.iterrows():
+            px, py = _to_px(float(row["x"]), float(row["y"]))
+            norm = np.sqrt(max(float(row["degree"]), 0.0) / max_deg)
+            font_size = int(round(min_font + norm * (max_font - min_font)))
+            font = _get_font(font_size)
+            label = str(node_id)
+            stroke_w = 3 if font_size >= 16 else 2
+
+            bbox = draw_labels.textbbox((px, py), label, font=font, anchor="mm", stroke_width=stroke_w)
+            pad = 2
+            cand_box = (bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad)
+
+            # Skip if overlapping an already-placed higher-degree label
+            overlaps = False
+            for bx0, by0, bx1, by1 in placed_boxes:
+                if not (cand_box[2] < bx0 or cand_box[0] > bx1 or cand_box[3] < by0 or cand_box[1] > by1):
+                    overlaps = True
+                    break
+            if overlaps:
+                continue
+
+            draw_labels.text(
+                (px, py),
+                label,
+                font=font,
+                fill=text_color,
+                anchor="mm",
+                stroke_width=stroke_w,
+                stroke_fill=halo_color,
+            )
+            placed_boxes.append(cand_box)
+
+        bg.paste(label_layer, (0, 0), label_layer)
 
     buf = io.BytesIO()
     bg.save(buf, format="PNG")

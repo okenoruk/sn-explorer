@@ -726,8 +726,13 @@ with tab_comm:
                                         top_k_communities=10,
                                         iterations=300,
                                         plot_size=1200,
-                                        bg_theme="Dark (#000000)",
+                                        bg_theme="Light (#FFFFFF)",
                                         node_spread_px=2,
+                                        show_labels=True,
+                                        max_labels=80,
+                                        curved_edges=True,
+                                        edge_curvature=0.18,
+                                        color_edges_by_community=True,
                                         progress_callback=cb,
                                     ),
                                 )
@@ -781,22 +786,29 @@ with tab_graph:
             st.info("`fa2` / `fa2_modified` is not installed; NetworkX Spring Layout will be used as fallback.")
 
         v1, v2, v3, v4 = st.columns(4)
-        k_core_val = v1.slider("K-Core Threshold (k)", 1, 25, 2 if meta["rows"] < 2000 else 10)
+        k_core_val = v1.slider("K-Core Threshold (k)", 0, 25, 2 if meta["rows"] < 2000 else 10, help="0 = Full unfiltered graph")
         vis_algo = v2.selectbox("Community Coloring", ["Louvain", "Leiden"])
         top_k_comm = v3.slider("Highlighted Top Communities", 3, 15, 10)
-        vis_bg = v4.selectbox("Canvas Theme", ["Dark (#000000)", "Light (#FFFFFF)"])
+        vis_bg = v4.selectbox("Canvas Theme", ["Light (#FFFFFF)", "Dark (#000000)"])
 
-        with st.expander("Layout & Rendering Parameters", expanded=False):
+        with st.expander("Layout, Edges & Labels Parameters", expanded=False):
             l1, l2, l3, l4 = st.columns(4)
             fa2_iter = l1.slider("Layout Iterations", 50, 1000, 300, 50)
             fa2_scaling = l2.number_input("Scaling Ratio", 1.0, 100.0, 20.0, 1.0)
             fa2_gravity = l3.number_input("Gravity", 0.01, 5.0, 0.1, 0.05)
-            plot_res = l4.slider("Image Resolution (px)", 600, 2000, 1200, 100)
+            plot_res = l4.slider("Image Resolution (px)", 600, 2400, 1400, 100)
 
             r1, r2, r3 = st.columns(3)
             lin_log = r1.checkbox("LinLog Mode (if supported)", value=False)
             barnes_hut = r2.checkbox("Barnes-Hut Optimization", value=True)
-            spread_px = r3.slider("Node Spread (px)", 0, 5, 2)
+            spread_px = r3.slider("Node Base Size", 0, 5, 2)
+
+            e1, e2, e3, e4 = st.columns(4)
+            show_labels = e1.checkbox("Show Node Labels", value=True, help="Larger labels for higher-degree hubs with overlap avoidance.")
+            max_labels = e2.slider("Max Labels Shown", 10, 250, 80, 10)
+            curved_edges = e3.checkbox("Curved Edges", value=True)
+            edge_curvature = e4.slider("Edge Curvature", 0.0, 0.5, 0.18, 0.02)
+            color_edges = st.checkbox("Color Edges by Community", value=True)
 
         if st.button("Render SNA Graph", type="primary", key="btn_graph"):
             try:
@@ -817,6 +829,11 @@ with tab_graph:
                         plot_size=int(plot_res),
                         bg_theme=vis_bg,
                         node_spread_px=int(spread_px),
+                        show_labels=show_labels,
+                        max_labels=int(max_labels),
+                        curved_edges=curved_edges,
+                        edge_curvature=float(edge_curvature),
+                        color_edges_by_community=color_edges,
                         progress_callback=cb,
                     ),
                 )
