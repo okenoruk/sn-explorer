@@ -697,7 +697,6 @@ with tab_comm:
                     )
                     selected_idx = selected_rows[0] if selected_rows else None
 
-                    act1, act2 = st.columns([2, 1])
                     if selected_idx is not None:
                         sel_row = sub_clean.iloc[selected_idx]
                         r_kcore = str(sel_row.get("K-Core", "Full (k=0)"))
@@ -705,7 +704,7 @@ with tab_comm:
                         r_param = str(sel_row.get("Parameter", ""))
                         is_empty = int(sel_row.get("Nodes", 1)) == 0
                         btn_label = f"Render Trial #{selected_idx + 1} ({r_kcore}, {r_algo}, {r_param})"
-                        if act1.button(
+                        if st.button(
                             btn_label,
                             type="primary",
                             disabled=is_empty,
@@ -748,21 +747,12 @@ with tab_comm:
                             except Exception as exc:
                                 st.error(f"Failed to render trial #{selected_idx + 1}: {exc}")
                     else:
-                        act1.button(
-                            "🕸️ Render Selected Trial",
+                        st.button(
+                            "Render Selected Trial",
                             disabled=True,
                             use_container_width=True,
                             key=f"btn_render_disabled_{key_suffix}",
                         )
-
-                    act2.download_button(
-                        "Download CSV",
-                        data=sub_clean.to_csv(index=False).encode("utf-8"),
-                        file_name=f"hyperparameter_tuning_{key_suffix}.csv",
-                        mime="text/csv",
-                        use_container_width=True,
-                        key=f"btn_dl_tune_{key_suffix}",
-                    )
 
                 if "K-Core" in df_t.columns:
                     unique_kcores = sorted(df_t["K-Core"].dropna().unique().tolist(), key=_kcore_sort_key)
@@ -775,13 +765,6 @@ with tab_comm:
                         with k_tab:
                             safe_key = str(k_label).lower().replace(" ", "_").replace("(", "").replace(")", "").replace("=", "")
                             _render_tuning_subtable(df_t[df_t["K-Core"] == k_label], safe_key)
-                    st.download_button(
-                        "Download All Tuning Results (CSV)",
-                        data=df_t.to_csv(index=False).encode("utf-8"),
-                        file_name="hyperparameter_tuning_results.csv",
-                        mime="text/csv",
-                        key="btn_dl_tune_all",
-                    )
                 else:
                     _render_tuning_subtable(df_t, "single")
 
