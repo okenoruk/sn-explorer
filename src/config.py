@@ -63,9 +63,28 @@ DEFAULT_NORMALIZATION_MAP = {
 # Stemming artifacts to discard
 STEMMING_ARTIFACTS = {"asa", "un"}
 
-# Distinct color palette for Top-N communities in Datashader
+# Distinct color palette for Top-N communities in Datashader (Dark background)
 COMMUNITY_PALETTE = [
     "#ff3333", "#33ff33", "#3399ff", "#ffff33", "#ff33ff",
     "#33ffff", "#ff9933", "#9933ff", "#33ff99", "#ff3399",
     "#a3e635", "#f472b6", "#38bdf8", "#fbbf24", "#c084fc",
+]
+
+# Muted, publication-ready & colorblind-friendly palette (Light background)
+COMMUNITY_PALETTE_LIGHT = [
+    "#4E79A7",  # steel blue
+    "#E15759",  # coral red
+    "#59A14F",  # sage green
+    "#F28E2B",  # warm amber
+    "#B07AA1",  # muted purple
+    "#76B7B2",  # teal
+    "#EDC948",  # soft gold
+    "#FF9DA7",  # dusty pink
+    "#9C755F",  # warm brown
+    "#86BCB6",  # light teal
+    "#8CD17D",  # soft green
+    "#F1CE63",  # pale gold
+    "#D4A6C8",  # lavender
+    "#FABFD2",  # soft rose
+    "#A0CBE8",  # sky blue
 ]

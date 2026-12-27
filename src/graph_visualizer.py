@@ -15,7 +15,7 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
 from src.community_engine import networkx_to_igraph
-from src.config import COMMUNITY_PALETTE
+from src.config import COMMUNITY_PALETTE, COMMUNITY_PALETTE_LIGHT
 
 try:
     from fa2_modified import ForceAtlas2
@@ -116,6 +116,41 @@ def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> 
     }
 
 
+def compute_adaptive_layout_params(n_nodes: int, n_edges: int) -> dict:
+    """Automatically choose ForceAtlas2 and node-sizing parameters based on graph size/density."""
+    if n_nodes < 200:
+        return {
+            "scaling_ratio": 12.0,
+            "gravity": 0.20,
+            "min_node_r": 2.5,
+            "max_node_r": 16.0,
+            "edge_min_alpha": 70,
+        }
+    if n_nodes < 1500:
+        return {
+            "scaling_ratio": 35.0,
+            "gravity": 0.06,
+            "min_node_r": 1.6,
+            "max_node_r": 18.0,
+            "edge_min_alpha": 45,
+        }
+    if n_nodes < 5000:
+        return {
+            "scaling_ratio": 65.0,
+            "gravity": 0.03,
+            "min_node_r": 1.1,
+            "max_node_r": 20.0,
+            "edge_min_alpha": 28,
+        }
+    return {
+        "scaling_ratio": 100.0,
+        "gravity": 0.02,
+        "min_node_r": 0.8,
+        "max_node_r": 22.0,
+        "edge_min_alpha": 20,
+    }
+
+
 def render_sna_graph(
     G: nx.Graph,
     k_core_val: int = 10,
@@ -125,18 +160,19 @@ def render_sna_graph(
     infomap_trials: int = 10,
     top_k_communities: int = 10,
     iterations: int = 300,
-    scaling_ratio: float = 20.0,
-    gravity: float = 0.1,
+    scaling_ratio: Optional[float] = None,
+    gravity: Optional[float] = None,
     lin_log_mode: bool = False,
     barnes_hut_optimize: bool = True,
     plot_size: int = 1200,
-    bg_theme: str = "Dark (#000000)",
+    bg_theme: str = "Light (#FFFFFF)",
     node_spread_px: int = 2,
     show_labels: bool = True,
     max_labels: int = 60,
     curved_edges: bool = True,
     edge_curvature: float = 0.18,
     color_edges_by_community: bool = True,
+    clip_outliers: bool = False,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> dict:
     """Filter graph to K-Core, compute layout & communities, and render with Datashader.
@@ -199,8 +235,13 @@ def render_sna_graph(
     comm_counts = comm_series.value_counts()
     top_communities = comm_counts.nlargest(top_k_communities).index.tolist()
 
+    # Resolve adaptive defaults based on graph size/density
+    auto_params = compute_adaptive_layout_params(n_nodes, n_edges)
+    used_scaling = float(scaling_ratio) if scaling_ratio is not None else auto_params["scaling_ratio"]
+    used_gravity = float(gravity) if gravity is not None else auto_params["gravity"]
+
     if progress_callback:
-        progress_callback(0.40, f"Computing layout ({iterations} iterations)...")
+        progress_callback(0.40, f"Computing layout ({iterations} iterations, scaling={used_scaling:.0f}, gravity={used_gravity:.2f})...")
 
     if HAS_FA2 and ForceAtlas2 is not None:
         try:
@@ -213,9 +254,9 @@ def render_sna_graph(
                 barnesHutOptimize=barnes_hut_optimize,
                 barnesHutTheta=1.2,
                 multiThreaded=False,
-                scalingRatio=scaling_ratio,
+                scalingRatio=used_scaling,
                 strongGravityMode=False,
-                gravity=gravity,
+                gravity=used_gravity,
                 verbose=False,
             )
         except AssertionError:
@@ -229,9 +270,9 @@ def render_sna_graph(
                 barnesHutOptimize=barnes_hut_optimize,
                 barnesHutTheta=1.2,
                 multiThreaded=False,
-                scalingRatio=scaling_ratio,
+                scalingRatio=used_scaling,
                 strongGravityMode=False,
-                gravity=gravity,
+                gravity=used_gravity,
                 verbose=False,
             )
         pos = forceatlas2.forceatlas2_networkx_layout(G_undirected, pos=None, iterations=iterations)
@@ -264,12 +305,16 @@ def render_sna_graph(
         }
     )
 
-    x_min, x_max = nodes_df["x"].quantile([0.005, 0.995])
-    y_min, y_max = nodes_df["y"].quantile([0.005, 0.995])
+    if clip_outliers:
+        x_min, x_max = nodes_df["x"].quantile([0.005, 0.995])
+        y_min, y_max = nodes_df["y"].quantile([0.005, 0.995])
+    else:
+        x_min, x_max = float(nodes_df["x"].min()), float(nodes_df["x"].max())
+        y_min, y_max = float(nodes_df["y"].min()), float(nodes_df["y"].max())
     span_x = max(x_max - x_min, 1e-6)
     span_y = max(y_max - y_min, 1e-6)
-    margin_x = span_x * 0.05
-    margin_y = span_y * 0.05
+    margin_x = span_x * 0.06
+    margin_y = span_y * 0.06
 
     cvs = ds.Canvas(
         plot_width=plot_size,
@@ -279,11 +324,12 @@ def render_sna_graph(
     )
 
     is_dark = "Dark" in bg_theme
-    edge_cmap = ["#050515", "#111133", "#222255"] if is_dark else ["#e2e8f0", "#94a3b8", "#475569"]
-    other_color = "#555555" if is_dark else "#94a3b8"
+    edge_cmap = ["#050515", "#111133", "#222255"] if is_dark else ["#e2e8f0", "#cbd5e1", "#64748b"]
+    other_color = "#555555" if is_dark else "#B0B8C1"
     bg_rgba = (0, 0, 0, 255) if is_dark else (255, 255, 255, 255)
 
-    palette = (COMMUNITY_PALETTE * ((top_k_communities // len(COMMUNITY_PALETTE)) + 1))[:top_k_communities]
+    active_palette = COMMUNITY_PALETTE if is_dark else COMMUNITY_PALETTE_LIGHT
+    palette = (active_palette * ((top_k_communities // len(active_palette)) + 1))[:top_k_communities]
     color_key = {f"Comm {cid}": color for cid, color in zip(top_communities, palette)}
     color_key["Other"] = other_color
 
@@ -296,6 +342,7 @@ def render_sna_graph(
     max_deg = max(float(nodes_df["degree"].max()), 1.0)
 
     if not edges_df.empty:
+        edge_min_alpha = auto_params["edge_min_alpha"]
         if curved_edges and edge_curvature > 0:
             edges_ds = _build_curved_edges_df(
                 nodes_df,
@@ -305,14 +352,14 @@ def render_sna_graph(
             )
             if color_edges_by_community:
                 agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count_cat("community"))
-                img_edges = tf.shade(agg_edges, color_key=color_key, how="eq_hist", min_alpha=55)
+                img_edges = tf.shade(agg_edges, color_key=color_key, how="log", min_alpha=edge_min_alpha)
             else:
                 agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count())
-                img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="eq_hist", min_alpha=60)
+                img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="log", min_alpha=edge_min_alpha)
         else:
             edges_ds = connect_edges(nodes_df, edges_df)
             agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count())
-            img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="eq_hist")
+            img_edges = tf.shade(agg_edges, cmap=edge_cmap, how="log", min_alpha=edge_min_alpha)
         img_edges_pil = img_edges.to_pil()
     else:
         img_edges_pil = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
@@ -337,20 +384,20 @@ def render_sna_graph(
     # Draw degree-scaled community node circles (smaller first, hubs on top)
     node_layer = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
     draw_nodes = ImageDraw.Draw(node_layer)
-    base_min_r = max(2.0, float(node_spread_px) + 1.5)
-    base_max_r = max(14.0, plot_size * 0.022)
-    border_rgba = (15, 23, 42, 160) if is_dark else (255, 255, 255, 200)
+    base_min_r = max(0.8, auto_params["min_node_r"] + max(0, node_spread_px - 2) * 0.6)
+    base_max_r = max(14.0, auto_params["max_node_r"] * (plot_size / 1200.0))
+    border_rgba = (15, 23, 42, 140) if is_dark else (255, 255, 255, 190)
 
     nodes_sorted_asc = nodes_df.sort_values(by="degree", ascending=True)
     for node_id, row in nodes_sorted_asc.iterrows():
         px, py = _to_px(float(row["x"]), float(row["y"]))
         norm = np.sqrt(max(float(row["degree"]), 0.0) / max_deg)
         radius = base_min_r + norm * (base_max_r - base_min_r)
-        fill_rgba = _hex_to_rgba(color_key.get(str(row["community"]), other_color), alpha=230)
+        fill_rgba = _hex_to_rgba(color_key.get(str(row["community"]), other_color), alpha=220)
         draw_nodes.ellipse(
             [px - radius, py - radius, px + radius, py + radius],
             fill=fill_rgba,
-            outline=border_rgba if radius >= 4.0 else None,
+            outline=border_rgba if radius >= 5.0 else None,
             width=1,
         )
 
@@ -439,5 +486,5 @@ def render_sna_graph(
         "kcore_nodes": n_nodes,
         "kcore_edges": n_edges,
         "kcore_graph": G_kcore,
-        "layout_used": layout_used,
+        "layout_used": f"{layout_used} (scaling={used_scaling:.0f}, gravity={used_gravity:.2f})",
     }

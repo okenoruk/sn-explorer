@@ -725,7 +725,7 @@ with tab_comm:
                                         infomap_trials=parsed["infomap_trials"],
                                         top_k_communities=10,
                                         iterations=300,
-                                        plot_size=1200,
+                                        plot_size=1400,
                                         bg_theme="Light (#FFFFFF)",
                                         node_spread_px=2,
                                         show_labels=True,
@@ -733,6 +733,7 @@ with tab_comm:
                                         curved_edges=True,
                                         edge_curvature=0.18,
                                         color_edges_by_community=True,
+                                        clip_outliers=False,
                                         progress_callback=cb,
                                     ),
                                 )
@@ -792,16 +793,22 @@ with tab_graph:
         vis_bg = v4.selectbox("Canvas Theme", ["Light (#FFFFFF)", "Dark (#000000)"])
 
         with st.expander("Layout, Edges & Labels Parameters", expanded=False):
+            auto_layout = st.checkbox(
+                "Auto-tune Scaling Ratio & Gravity based on graph size",
+                value=True,
+                help="Automatically chooses spacing, gravity, node sizes, and edge opacity for the current graph.",
+            )
             l1, l2, l3, l4 = st.columns(4)
             fa2_iter = l1.slider("Layout Iterations", 50, 1000, 300, 50)
-            fa2_scaling = l2.number_input("Scaling Ratio", 1.0, 100.0, 20.0, 1.0)
-            fa2_gravity = l3.number_input("Gravity", 0.01, 5.0, 0.1, 0.05)
+            fa2_scaling = l2.number_input("Scaling Ratio", 1.0, 200.0, 40.0, 1.0, disabled=auto_layout)
+            fa2_gravity = l3.number_input("Gravity", 0.01, 5.0, 0.05, 0.01, format="%.2f", disabled=auto_layout)
             plot_res = l4.slider("Image Resolution (px)", 600, 2400, 1400, 100)
 
-            r1, r2, r3 = st.columns(3)
+            r1, r2, r3, r4 = st.columns(4)
             lin_log = r1.checkbox("LinLog Mode (if supported)", value=False)
             barnes_hut = r2.checkbox("Barnes-Hut Optimization", value=True)
             spread_px = r3.slider("Node Base Size", 0, 5, 2)
+            clip_outliers = r4.checkbox("Clip Outliers", value=False, help="Off = keep all outlier communities inside canvas.")
 
             e1, e2, e3, e4 = st.columns(4)
             show_labels = e1.checkbox("Show Node Labels", value=True, help="Larger labels for higher-degree hubs with overlap avoidance.")
@@ -822,8 +829,8 @@ with tab_graph:
                         community_algo=vis_algo,
                         top_k_communities=int(top_k_comm),
                         iterations=int(fa2_iter),
-                        scaling_ratio=float(fa2_scaling),
-                        gravity=float(fa2_gravity),
+                        scaling_ratio=None if auto_layout else float(fa2_scaling),
+                        gravity=None if auto_layout else float(fa2_gravity),
                         lin_log_mode=lin_log,
                         barnes_hut_optimize=barnes_hut,
                         plot_size=int(plot_res),
@@ -834,6 +841,7 @@ with tab_graph:
                         curved_edges=curved_edges,
                         edge_curvature=float(edge_curvature),
                         color_edges_by_community=color_edges,
+                        clip_outliers=clip_outliers,
                         progress_callback=cb,
                     ),
                 )
