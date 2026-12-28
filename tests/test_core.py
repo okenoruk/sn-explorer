@@ -142,6 +142,8 @@ def test_kcore_and_custom_resolution_tuning():
     assert len(tune_df) == 2 * (2 + 1 + 1)
     assert "K-Core" in tune_df.columns
     assert "Nodes" in tune_df.columns
+    assert "Runtime (s)" in tune_df.columns
+    assert (tune_df["Runtime (s)"] >= 0).all()
     assert set(tune_df["K-Core"].unique()) == {"Full (k=0)", "k=2"}
 
     # Verify trial parameter parsing and rendering with k=0 / Leiden (CPM) / Infomap

@@ -53,6 +53,7 @@ from src.ui_components import (
     render_kpi_grid,
     run_with_progress,
     show_google_auth_modal,
+    show_load_tuning_modal,
 )
 from src.wordcloud_engine import extract_and_generate_wordcloud
 
@@ -639,35 +640,51 @@ with tab_comm:
             )
 
             include_lda_tune = st.checkbox(
-                "Include Link-Based LDA in Tuning Grid",
+                "Include Link-Based LDA (single baseline run per K-Core)",
                 value=True,
-                help="Treats each node's weighted neighbors as a document and tunes K, alpha, and beta to maximize modularity.",
+                help="LDA groups nodes by similar neighbors (structural equivalence), so it typically produces negative modularity on retweet networks. Runs once per K-Core by default.",
             )
-            tune_lda_k_raw, tune_lda_a_raw, tune_lda_b_raw, tune_lda_iter = "", "", "", 15
+            tune_lda_k_raw, tune_lda_a_raw, tune_lda_b_raw, tune_lda_iter = "4", "0.1", "0.1", 15
             if include_lda_tune:
                 st.caption(
-                    "LDA tip to maximize modularity: sweep **`K`** (topic/community count), "
-                    "try small **`alpha`** (`0.01–0.1`) for sharper node assignments, and small **`beta`** (`0.01–0.1`) for distinct neighbor profiles."
+                    "Default optimal baseline (`K=4, α=0.1, β=0.1`, single run per K-Core). "
+                    "Edit with comma-separated values only if you want to sweep multiple settings."
                 )
                 ld1, ld2, ld3, ld4 = st.columns(4)
                 tune_lda_k_raw = ld1.text_input(
                     "LDA Communities (K)",
-                    value="4, 6, 8, 10",
-                    help="Comma-separated integers (n_components).",
+                    value="4",
+                    help="Single integer for 1 run per K-Core (or comma-separated to sweep).",
                 )
                 tune_lda_a_raw = ld2.text_input(
                     "LDA Alpha (doc_topic_prior)",
-                    value="0.05, 0.1, 0.5",
-                    help="Smaller alpha = sharper single-community membership.",
+                    value="0.1",
+                    help="Default 0.1 gives sharp single-community assignments.",
                 )
                 tune_lda_b_raw = ld3.text_input(
                     "LDA Beta (topic_word_prior)",
-                    value="0.05, 0.1",
-                    help="Smaller beta = tighter neighbor focus per community.",
+                    value="0.1",
+                    help="Default 0.1 keeps distinct neighbor profiles per community.",
                 )
                 tune_lda_iter = ld4.number_input("LDA Max Iter", min_value=5, max_value=100, value=15, step=5, key="tune_lda_iter")
 
-            if st.button("Run Hyperparameter Tuning", key="btn_tune"):
+            run_col, cache_col = st.columns([1.2, 1])
+            run_tune_clicked = run_col.button("Run Hyperparameter Tuning", type="primary", use_container_width=True, key="btn_tune")
+            load_cache_clicked = cache_col.button("Load Saved Tuning CSV", use_container_width=True, key="btn_load_tune_cache")
+
+            if load_cache_clicked:
+                def _apply_loaded_tune(df_loaded: pd.DataFrame, source_name: str) -> None:
+                    df_reloaded = compute_pareto_front(
+                        df_loaded.drop(columns=["Summary"], errors="ignore"),
+                        maximize_cols=["Modularity", "Coverage"],
+                        minimize_cols=["Average Conductance"],
+                    )
+                    st.session_state["df_tune"] = df_reloaded
+                    st.toast(f"Loaded {len(df_reloaded)} trials from {source_name}!")
+
+                show_load_tuning_modal(storage, _apply_loaded_tune)
+
+            if run_tune_clicked:
                 try:
                     tune_kcore_vals = parse_number_list(tune_kcore_raw, cast=int)
                     tune_leiden_res = parse_number_list(tune_leiden_res_raw, cast=float)

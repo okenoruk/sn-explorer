@@ -190,3 +190,66 @@ def show_google_auth_modal() -> None:
     with col2:
         if st.button("Continue with Local Storage", use_container_width=True):
             st.rerun()
+
+
+@st.dialog("Load Saved Tuning Results")
+def show_load_tuning_modal(storage: StorageManager, on_load: Callable) -> None:
+    """Modal dialog to auto-load saved tuning CSV or upload a new CSV file."""
+    import io
+    import pandas as pd
+
+    required_cols = {"Algoritma", "Parameter", "Modularity"}
+    source_label = "Google Drive / Local Cache" if storage.is_drive_connected else "Local Storage"
+
+    st.markdown(f"#### 1. Saved File ({source_label})")
+    saved_df = None
+    try:
+        cached_bytes = storage.load_bytes("hyperparameter_tuning_results.csv")
+        if cached_bytes:
+            candidate = pd.read_csv(io.BytesIO(cached_bytes))
+            if required_cols.issubset(candidate.columns):
+                saved_df = candidate
+                kcore_info = (
+                    ", ".join(map(str, sorted(saved_df["K-Core"].dropna().unique().tolist())))
+                    if "K-Core" in saved_df.columns
+                    else "N/A"
+                )
+                st.success(
+                    f"Found **`hyperparameter_tuning_results.csv`** "
+                    f"(**{len(saved_df)}** trials · K-Core: `{kcore_info}`)"
+                )
+                st.dataframe(saved_df.head(5), use_container_width=True)
+                if st.button("Use Saved CSV", type="primary", use_container_width=True, key="modal_use_saved_tune"):
+                    on_load(saved_df, "saved storage")
+                    st.rerun()
+            else:
+                st.warning("Saved CSV is missing required columns (`Algoritma`, `Parameter`, `Modularity`).")
+        else:
+            st.info("No saved `hyperparameter_tuning_results.csv` found in storage yet.")
+    except Exception as exc:
+        st.error(f"Could not read saved CSV: {exc}")
+
+    st.divider()
+    st.markdown("#### 2. Or Upload a Different Tuning CSV")
+    uploaded_csv = st.file_uploader(
+        "Upload tuning results (.csv)",
+        type=["csv"],
+        key="modal_upload_tune_csv",
+        help="Must contain columns: Algoritma, Parameter, Modularity.",
+    )
+    if uploaded_csv is not None:
+        try:
+            up_df = pd.read_csv(uploaded_csv)
+            missing = required_cols - set(up_df.columns)
+            if missing:
+                st.error(f"Missing required columns: {', '.join(sorted(missing))}")
+            else:
+                st.caption(f"Ready to load **{len(up_df)}** trials from `{uploaded_csv.name}`.")
+                if st.button("Use Uploaded CSV", type="primary", use_container_width=True, key="modal_use_uploaded_tune"):
+                    on_load(up_df, uploaded_csv.name)
+                    st.rerun()
+        except Exception as exc:
+            st.error(f"Failed to parse uploaded CSV: {exc}")
+
+    if st.button("Cancel", use_container_width=True, key="modal_cancel_tune"):
+        st.rerun()

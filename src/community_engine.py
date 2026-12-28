@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import time
 from typing import Callable, Optional
 
 import igraph as ig
@@ -326,6 +327,7 @@ def run_hyperparameter_tuning(
                     "Modularity": 0.0,
                     "Coverage": 0.0,
                     "Average Conductance": 1.0,
+                    "Runtime (s)": 0.0,
                 })
             continue
 
@@ -342,6 +344,7 @@ def run_hyperparameter_tuning(
                     label = f"{k_label} | {algo} ({val})"
                 progress_callback(pct, f"Tuning [{step_idx}/{total}]: {label}...")
 
+            t_start = time.perf_counter()
             try:
                 if algo == "Leiden":
                     partition = g_ig.community_leiden(
@@ -380,6 +383,8 @@ def run_hyperparameter_tuning(
                     row_algo = "Louvain"
                     row_param = f"res={val}"
 
+                elapsed_s = round(time.perf_counter() - t_start, 4)
+
                 tuning_results.append({
                     "K-Core": k_label,
                     "Nodes": n_nodes,
@@ -390,8 +395,10 @@ def run_hyperparameter_tuning(
                     "Modularity": round(mod, 4),
                     "Coverage": cov,
                     "Average Conductance": cond,
+                    "Runtime (s)": elapsed_s,
                 })
             except Exception as exc:
+                elapsed_s = round(time.perf_counter() - t_start, 4)
                 tuning_results.append({
                     "K-Core": k_label,
                     "Nodes": n_nodes,
@@ -402,6 +409,7 @@ def run_hyperparameter_tuning(
                     "Modularity": 0.0,
                     "Coverage": 0.0,
                     "Average Conductance": 1.0,
+                    "Runtime (s)": elapsed_s,
                 })
 
     df_tuning = pd.DataFrame(tuning_results)
