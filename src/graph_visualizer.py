@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
-from src.community_engine import networkx_to_igraph
+from src.community_engine import networkx_to_igraph, run_lda_partition
 from src.config import COMMUNITY_PALETTE, COMMUNITY_PALETTE_LIGHT
 
 try:
@@ -108,11 +108,18 @@ def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> 
     trials_match = re.search(r"trials=(\d+)", str(param_label))
     infomap_trials = int(trials_match.group(1)) if trials_match else 10
 
+    lda_k_match = re.search(r"k=(\d+)", str(param_label))
+    lda_a_match = re.search(r"a=([0-9.]+)", str(param_label))
+    lda_b_match = re.search(r"b=([0-9.]+)", str(param_label))
+
     return {
         "k_core_val": k_val,
         "community_algo": str(algo_label),
         "resolution": resolution,
         "infomap_trials": infomap_trials,
+        "lda_n_components": int(lda_k_match.group(1)) if lda_k_match else 10,
+        "lda_alpha": float(lda_a_match.group(1)) if lda_a_match else 0.1,
+        "lda_beta": float(lda_b_match.group(1)) if lda_b_match else 0.1,
     }
 
 
@@ -158,6 +165,10 @@ def render_sna_graph(
     community_algo: str = "Louvain",
     resolution: float = 1.0,
     infomap_trials: int = 10,
+    lda_n_components: int = 10,
+    lda_alpha: float = 0.1,
+    lda_beta: float = 0.1,
+    lda_max_iter: int = 15,
     top_k_communities: int = 10,
     iterations: int = 300,
     scaling_ratio: Optional[float] = None,
@@ -228,6 +239,16 @@ def render_sna_graph(
         g_ig = networkx_to_igraph(G_kcore)
         part_ig = g_ig.community_infomap(edge_weights="weight", trials=int(infomap_trials))
         partition = {name: cid for name, cid in zip(g_ig.vs["name"], part_ig.membership)}
+    elif "lda" in algo_lower:
+        g_ig_u = networkx_to_igraph(G_undirected)
+        part_ig = run_lda_partition(
+            g_ig_u,
+            n_components=lda_n_components,
+            alpha=lda_alpha,
+            beta=lda_beta,
+            max_iter=lda_max_iter,
+        )
+        partition = {name: cid for name, cid in zip(g_ig_u.vs["name"], part_ig.membership)}
     else:
         partition = community_louvain.best_partition(G_undirected, resolution=resolution)
 

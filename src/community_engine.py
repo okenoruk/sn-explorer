@@ -58,6 +58,82 @@ def evaluate_community(partition, graph: ig.Graph) -> tuple[float, float]:
     return round(coverage, 4), round(avg_conductance, 4)
 
 
+def _build_weighted_adjacency_csr(g_ig_undirected: ig.Graph):
+    """Build a symmetric sparse CSR weighted adjacency matrix from an igraph graph."""
+    from scipy.sparse import csr_matrix
+
+    n = g_ig_undirected.vcount()
+    if n == 0 or g_ig_undirected.ecount() == 0:
+        return csr_matrix((n, n), dtype=float)
+
+    weights = (
+        g_ig_undirected.es["weight"]
+        if "weight" in g_ig_undirected.es.attributes()
+        else [1.0] * g_ig_undirected.ecount()
+    )
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
+    for e, w in zip(g_ig_undirected.es, weights):
+        fw = max(float(w), 0.0)
+        if fw == 0.0:
+            continue
+        u, v = e.source, e.target
+        rows.append(u)
+        cols.append(v)
+        vals.append(fw)
+        if u != v:
+            rows.append(v)
+            cols.append(u)
+            vals.append(fw)
+
+    return csr_matrix((vals, (rows, cols)), shape=(n, n), dtype=float)
+
+
+def run_lda_partition(
+    g_ig_undirected: ig.Graph,
+    n_components: int = 10,
+    alpha: float = 0.1,
+    beta: float = 0.1,
+    max_iter: int = 15,
+    random_state: int = 42,
+):
+    """Run Link-Based LDA community detection on a graph's weighted adjacency matrix.
+
+    Each node is modeled as a document whose tokens are its weighted neighbors.
+    Each node is assigned to its dominant latent topic (`argmax` of node-topic distribution).
+    """
+    from sklearn.decomposition import LatentDirichletAllocation
+
+    n_nodes = g_ig_undirected.vcount()
+    if n_nodes < 2:
+        return ig.VertexClustering(g_ig_undirected, membership=[0] * n_nodes)
+
+    k = max(2, min(int(n_components), n_nodes))
+    adj = _build_weighted_adjacency_csr(g_ig_undirected)
+
+    lda = LatentDirichletAllocation(
+        n_components=k,
+        doc_topic_prior=float(alpha),
+        topic_word_prior=float(beta),
+        max_iter=int(max_iter),
+        learning_method="batch",
+        random_state=random_state,
+    )
+    doc_topic = lda.fit_transform(adj)
+    raw_membership = doc_topic.argmax(axis=1).tolist()
+
+    # Re-index community IDs consecutively (0..m-1) for clean VertexClustering indexing
+    id_map: dict[int, int] = {}
+    membership: list[int] = []
+    for cid in raw_membership:
+        if cid not in id_map:
+            id_map[cid] = len(id_map)
+        membership.append(id_map[cid])
+
+    return ig.VertexClustering(g_ig_undirected, membership=membership)
+
+
 def run_community_detection(
     G: nx.Graph,
     algorithms: list[str],
@@ -65,6 +141,10 @@ def run_community_detection(
     leiden_resolution: float = 1.0,
     infomap_trials: int = 10,
     louvain_resolution: float = 1.0,
+    lda_n_components: int = 10,
+    lda_alpha: float = 0.1,
+    lda_beta: float = 0.1,
+    lda_max_iter: int = 15,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
     """Run selected community detection algorithms and return comparison + size distributions."""
@@ -104,6 +184,17 @@ def run_community_detection(
             mod = g_ig_undirected.modularity(partition.membership, weights="weight")
             cov, cond = evaluate_community(partition, g_ig_undirected)
             param_str = f"res={louvain_resolution}"
+        elif algo == "LDA":
+            partition = run_lda_partition(
+                g_ig_undirected,
+                n_components=lda_n_components,
+                alpha=lda_alpha,
+                beta=lda_beta,
+                max_iter=lda_max_iter,
+            )
+            mod = g_ig_undirected.modularity(partition.membership, weights="weight")
+            cov, cond = evaluate_community(partition, g_ig_undirected)
+            param_str = f"k={lda_n_components}, a={lda_alpha}, b={lda_beta}"
         else:
             continue
 
@@ -146,13 +237,21 @@ def run_hyperparameter_tuning(
     infomap_trials: list[int],
     louvain_resolutions: list[float],
     k_core_values: Optional[list[int]] = None,
+    lda_k_values: Optional[list[int]] = None,
+    lda_alphas: Optional[list[float]] = None,
+    lda_betas: Optional[list[float]] = None,
+    lda_max_iter: int = 15,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> pd.DataFrame:
-    """Grid-search hyperparameters (including K-Core filters) across Leiden, Infomap, and Louvain.
+    """Grid-search hyperparameters (including K-Core filters) across Leiden, Infomap, Louvain, and LDA.
 
     Args:
         k_core_values: List of k-core thresholds to evaluate. Use `0` for the full graph
             (no k-core filtering). Defaults to `[0]` when omitted.
+        lda_k_values: List of topic/community counts `n_components` for Link-Based LDA.
+        lda_alphas: List of `doc_topic_prior` values (smaller values yield sharper assignments).
+        lda_betas: List of `topic_word_prior` values (smaller values sharpen neighbor profiles).
+        lda_max_iter: Maximum EM iterations for LDA variational inference.
     """
     if progress_callback:
         progress_callback(0.05, "Preparing graph(s) for hyperparameter tuning...")
@@ -171,6 +270,13 @@ def run_hyperparameter_tuning(
         algo_tasks.append(("Infomap", None, int(t)))
     for res in louvain_resolutions:
         algo_tasks.append(("Louvain", None, float(res)))
+    if lda_k_values:
+        alphas = lda_alphas if lda_alphas else [0.1]
+        betas = lda_betas if lda_betas else [0.1]
+        for lk in lda_k_values:
+            for la in alphas:
+                for lb in betas:
+                    algo_tasks.append(("LDA", None, (int(lk), float(la), float(lb))))
 
     if not algo_tasks:
         raise ValueError("No hyperparameter combinations selected.")
@@ -203,12 +309,19 @@ def run_hyperparameter_tuning(
         if g_ig is None:
             for algo, obj, val in algo_tasks:
                 step_idx += 1
+                if algo == "LDA":
+                    lk, la, lb = val
+                    p_str = f"k={lk}, a={la}, b={lb}"
+                elif algo == "Infomap":
+                    p_str = f"trials={int(val)}"
+                else:
+                    p_str = f"res={val}"
                 tuning_results.append({
                     "K-Core": k_label,
                     "Nodes": 0,
                     "Edges": 0,
                     "Algoritma": f"{algo} ({obj})" if obj else algo,
-                    "Parameter": f"res={val}" if algo != "Infomap" else f"trials={int(val)}",
+                    "Parameter": p_str,
                     "Jumlah Komunitas": 0,
                     "Modularity": 0.0,
                     "Coverage": 0.0,
@@ -220,7 +333,13 @@ def run_hyperparameter_tuning(
             step_idx += 1
             if progress_callback:
                 pct = 0.08 + 0.9 * (step_idx / max(1, total))
-                label = f"{k_label} | {algo} ({obj}, res={val})" if obj else f"{k_label} | {algo} ({val})"
+                if algo == "LDA":
+                    lk, la, lb = val
+                    label = f"{k_label} | LDA (k={lk}, a={la}, b={lb})"
+                elif obj:
+                    label = f"{k_label} | {algo} ({obj}, res={val})"
+                else:
+                    label = f"{k_label} | {algo} ({val})"
                 progress_callback(pct, f"Tuning [{step_idx}/{total}]: {label}...")
 
             try:
@@ -241,6 +360,19 @@ def run_hyperparameter_tuning(
                     cov, cond = evaluate_community(partition, g_ig)
                     row_algo = "Infomap"
                     row_param = f"trials={int(val)}"
+                elif algo == "LDA":
+                    lk, la, lb = val
+                    partition = run_lda_partition(
+                        g_ig_undirected,
+                        n_components=lk,
+                        alpha=la,
+                        beta=lb,
+                        max_iter=lda_max_iter,
+                    )
+                    mod = g_ig_undirected.modularity(partition.membership, weights="weight")
+                    cov, cond = evaluate_community(partition, g_ig_undirected)
+                    row_algo = "LDA"
+                    row_param = f"k={lk}, a={la}, b={lb}"
                 else:  # Louvain
                     partition = g_ig_undirected.community_multilevel(weights="weight", resolution=val)
                     mod = g_ig_undirected.modularity(partition.membership, weights="weight")

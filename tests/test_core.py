@@ -153,6 +153,9 @@ def test_kcore_and_custom_resolution_tuning():
         "community_algo": "Leiden (CPM)",
         "resolution": 0.73,
         "infomap_trials": 10,
+        "lda_n_components": 10,
+        "lda_alpha": 0.1,
+        "lda_beta": 0.1,
     }
     p_info = parse_trial_params("Full (k=0)", "Infomap", "trials=20")
     assert p_info["k_core_val"] == 0 and p_info["infomap_trials"] == 20
@@ -228,3 +231,63 @@ def test_research_engine_and_reproducibility():
         latex_tables={"ablation": tex},
     )
     assert zipfile.is_zipfile(io.BytesIO(bundle))
+
+
+def test_lda_community_tuning_and_render():
+    from src.graph_visualizer import parse_trial_params
+
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+
+    # Single-run comparison including LDA
+    comp_df, dist_map = run_community_detection(
+        G,
+        algorithms=["Louvain", "LDA"],
+        lda_n_components=3,
+        lda_alpha=0.05,
+        lda_beta=0.05,
+        lda_max_iter=10,
+    )
+    assert len(comp_df) == 2
+    assert "LDA" in dist_map
+    assert "k=3, a=0.05, b=0.05" in comp_df["Parameter"].tolist()
+
+    # Combined K-Core + LDA hyperparameter tuning
+    tune_df = run_hyperparameter_tuning(
+        G,
+        leiden_objectives=["modularity"],
+        leiden_resolutions=[1.0],
+        infomap_trials=[],
+        louvain_resolutions=[],
+        k_core_values=[0, 2],
+        lda_k_values=[2, 4],
+        lda_alphas=[0.05],
+        lda_betas=[0.05, 0.2],
+        lda_max_iter=10,
+    )
+    # Per k-core: 1 Leiden + (2*1*2) LDA = 5 -> 10 rows total
+    assert len(tune_df) == 10
+    lda_rows = tune_df[tune_df["Algoritma"] == "LDA"]
+    assert len(lda_rows) == 8
+
+    # Parsing and rendering an LDA trial
+    sample_row = lda_rows.iloc[0]
+    parsed = parse_trial_params(sample_row["K-Core"], sample_row["Algoritma"], sample_row["Parameter"])
+    assert parsed["community_algo"] == "LDA"
+    assert parsed["lda_n_components"] in (2, 4)
+    assert parsed["lda_alpha"] == 0.05
+    assert parsed["lda_beta"] in (0.05, 0.2)
+
+    vis = render_sna_graph(
+        G,
+        k_core_val=parsed["k_core_val"],
+        community_algo=parsed["community_algo"],
+        lda_n_components=parsed["lda_n_components"],
+        lda_alpha=parsed["lda_alpha"],
+        lda_beta=parsed["lda_beta"],
+        lda_max_iter=10,
+        iterations=10,
+        plot_size=200,
+    )
+    assert vis["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
+    assert vis["kcore_nodes"] > 0
