@@ -121,28 +121,31 @@ class StorageManager:
         return self._folder_id
 
     def save_bytes(self, filename: str, data: bytes, mime_type: str = "application/octet-stream") -> str:
-        """Save bytes locally and, if Drive is connected, upload/update in Google Drive."""
+        """Save bytes locally first, then upload to Google Drive if connected (offline-safe)."""
         local_path = os.path.join(self.local_dir, filename)
         with open(local_path, "wb") as f:
             f.write(data)
 
-        service = self._get_service()
-        if not service:
-            return f"Saved locally: {local_path}"
+        try:
+            service = self._get_service()
+            if not service:
+                return f"Saved locally: {local_path}"
 
-        folder_id = self._ensure_drive_folder()
-        query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
-        existing = service.files().list(q=query, spaces="drive", fields="files(id)").execute().get("files", [])
+            folder_id = self._ensure_drive_folder()
+            query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
+            existing = service.files().list(q=query, spaces="drive", fields="files(id)").execute().get("files", [])
 
-        media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime_type, resumable=True)
-        if existing:
-            file_id = existing[0]["id"]
-            service.files().update(fileId=file_id, media_body=media).execute()
-        else:
-            metadata = {"name": filename, "parents": [folder_id]}
-            service.files().create(body=metadata, media_body=media, fields="id").execute()
+            media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime_type, resumable=True)
+            if existing:
+                file_id = existing[0]["id"]
+                service.files().update(fileId=file_id, media_body=media).execute()
+            else:
+                metadata = {"name": filename, "parents": [folder_id]}
+                service.files().create(body=metadata, media_body=media, fields="id").execute()
 
-        return f"Saved to Google Drive ({self.drive_folder_name}/{filename}) & local cache"
+            return f"Saved to Google Drive ({self.drive_folder_name}/{filename}) & local cache"
+        except Exception as exc:
+            return f"Saved locally ({local_path}); Drive upload skipped ({exc})"
 
     def load_bytes(self, filename: str) -> Optional[bytes]:
         """Load file bytes from Google Drive if connected, otherwise from local storage."""

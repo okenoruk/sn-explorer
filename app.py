@@ -792,7 +792,7 @@ with tab_comm:
                                         lda_alpha=parsed["lda_alpha"],
                                         lda_beta=parsed["lda_beta"],
                                         top_k_communities=10,
-                                        iterations=300,
+                                        iterations=None,
                                         plot_size=1400,
                                         bg_theme="Light (#FFFFFF)",
                                         node_spread_px=2,
@@ -802,6 +802,7 @@ with tab_comm:
                                         edge_curvature=0.18,
                                         color_edges_by_community=True,
                                         clip_outliers=False,
+                                        use_layout_cache=True,
                                         progress_callback=cb,
                                     ),
                                 )
@@ -868,13 +869,19 @@ with tab_graph:
             vis_lda_b = vl3.number_input("LDA Beta", min_value=0.001, max_value=10.0, value=0.10, step=0.05, format="%.3f", key="vis_lda_b")
 
         with st.expander("Layout, Edges & Labels Parameters", expanded=False):
-            auto_layout = st.checkbox(
-                "Auto-tune Scaling Ratio & Gravity based on graph size",
+            al1, al2 = st.columns(2)
+            auto_layout = al1.checkbox(
+                "Auto-tune Iterations, Scaling Ratio & Gravity",
                 value=True,
-                help="Automatically chooses spacing, gravity, node sizes, and edge opacity for the current graph.",
+                help="Automatically chooses iterations, spacing, gravity, node sizes, and edge opacity based on graph size.",
+            )
+            use_layout_cache = al2.checkbox(
+                "Use Cached Layout (much faster re-renders)",
+                value=True,
+                help="Saves computed (x, y) coordinates to ./storage/layouts/ so changing community algorithm, colors, or labels finishes in seconds.",
             )
             l1, l2, l3, l4 = st.columns(4)
-            fa2_iter = l1.slider("Layout Iterations", 50, 1000, 300, 50)
+            fa2_iter = l1.slider("Layout Iterations", 50, 1000, 300, 50, disabled=auto_layout)
             fa2_scaling = l2.number_input("Scaling Ratio", 1.0, 200.0, 40.0, 1.0, disabled=auto_layout)
             fa2_gravity = l3.number_input("Gravity", 0.01, 5.0, 0.05, 0.01, format="%.2f", disabled=auto_layout)
             plot_res = l4.slider("Image Resolution (px)", 600, 2400, 1400, 100)
@@ -906,7 +913,7 @@ with tab_graph:
                         lda_alpha=float(vis_lda_a),
                         lda_beta=float(vis_lda_b),
                         top_k_communities=int(top_k_comm),
-                        iterations=int(fa2_iter),
+                        iterations=None if auto_layout else int(fa2_iter),
                         scaling_ratio=None if auto_layout else float(fa2_scaling),
                         gravity=None if auto_layout else float(fa2_gravity),
                         lin_log_mode=lin_log,
@@ -920,6 +927,7 @@ with tab_graph:
                         edge_curvature=float(edge_curvature),
                         color_edges_by_community=color_edges,
                         clip_outliers=clip_outliers,
+                        use_layout_cache=use_layout_cache,
                         progress_callback=cb,
                     ),
                 )

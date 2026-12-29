@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import os
 from typing import Callable, Optional
 
 from community import community_louvain
@@ -123,38 +125,74 @@ def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> 
     }
 
 
+def _layout_cache_path(
+    cache_dir: str,
+    k_core_val: int,
+    n_nodes: int,
+    n_edges: int,
+    iterations: int,
+    scaling_ratio: float,
+    gravity: float,
+    lin_log_mode: bool,
+) -> str:
+    """Build a deterministic cache file path for a graph's layout coordinates."""
+    key = f"k={k_core_val}|n={n_nodes}|e={n_edges}|it={iterations}|s={scaling_ratio:.2f}|g={gravity:.3f}|ll={int(lin_log_mode)}"
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+    layouts_dir = os.path.join(cache_dir, "layouts")
+    os.makedirs(layouts_dir, exist_ok=True)
+    return os.path.join(layouts_dir, f"layout_k{k_core_val}_{digest}.csv")
+
+
 def compute_adaptive_layout_params(n_nodes: int, n_edges: int) -> dict:
-    """Automatically choose ForceAtlas2 and node-sizing parameters based on graph size/density."""
+    """Automatically choose ForceAtlas2 iterations, spacing, and node/edge sizing."""
     if n_nodes < 200:
         return {
+            "iterations": 300,
             "scaling_ratio": 12.0,
             "gravity": 0.20,
             "min_node_r": 2.5,
             "max_node_r": 16.0,
             "edge_min_alpha": 70,
+            "bezier_segments": 10,
         }
     if n_nodes < 1500:
         return {
+            "iterations": 300,
             "scaling_ratio": 35.0,
             "gravity": 0.06,
             "min_node_r": 1.6,
             "max_node_r": 18.0,
             "edge_min_alpha": 45,
+            "bezier_segments": 10,
         }
     if n_nodes < 5000:
         return {
+            "iterations": 250,
             "scaling_ratio": 65.0,
             "gravity": 0.03,
             "min_node_r": 1.1,
             "max_node_r": 20.0,
             "edge_min_alpha": 28,
+            "bezier_segments": 8,
+        }
+    if n_nodes < 20000:
+        return {
+            "iterations": 180,
+            "scaling_ratio": 90.0,
+            "gravity": 0.02,
+            "min_node_r": 0.9,
+            "max_node_r": 22.0,
+            "edge_min_alpha": 22,
+            "bezier_segments": 6,
         }
     return {
-        "scaling_ratio": 100.0,
+        "iterations": 100,
+        "scaling_ratio": 110.0,
         "gravity": 0.02,
         "min_node_r": 0.8,
         "max_node_r": 22.0,
-        "edge_min_alpha": 20,
+        "edge_min_alpha": 18,
+        "bezier_segments": 4,
     }
 
 
@@ -170,7 +208,7 @@ def render_sna_graph(
     lda_beta: float = 0.1,
     lda_max_iter: int = 15,
     top_k_communities: int = 10,
-    iterations: int = 300,
+    iterations: Optional[int] = None,
     scaling_ratio: Optional[float] = None,
     gravity: Optional[float] = None,
     lin_log_mode: bool = False,
@@ -184,6 +222,8 @@ def render_sna_graph(
     edge_curvature: float = 0.18,
     color_edges_by_community: bool = True,
     clip_outliers: bool = False,
+    use_layout_cache: bool = True,
+    cache_dir: str = "./storage",
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> dict:
     """Filter graph to K-Core, compute layout & communities, and render with Datashader.
@@ -258,49 +298,98 @@ def render_sna_graph(
 
     # Resolve adaptive defaults based on graph size/density
     auto_params = compute_adaptive_layout_params(n_nodes, n_edges)
+    used_iterations = int(iterations) if iterations is not None else int(auto_params["iterations"])
     used_scaling = float(scaling_ratio) if scaling_ratio is not None else auto_params["scaling_ratio"]
     used_gravity = float(gravity) if gravity is not None else auto_params["gravity"]
+    n_segments = 4 if n_edges > 150000 else int(auto_params["bezier_segments"])
 
-    if progress_callback:
-        progress_callback(0.40, f"Computing layout ({iterations} iterations, scaling={used_scaling:.0f}, gravity={used_gravity:.2f})...")
+    layout_cached = False
+    pos: Optional[dict] = None
+    cache_path = _layout_cache_path(
+        cache_dir=cache_dir,
+        k_core_val=k_core_val,
+        n_nodes=n_nodes,
+        n_edges=n_edges,
+        iterations=used_iterations,
+        scaling_ratio=used_scaling,
+        gravity=used_gravity,
+        lin_log_mode=lin_log_mode,
+    )
 
-    if HAS_FA2 and ForceAtlas2 is not None:
+    if use_layout_cache and os.path.exists(cache_path):
         try:
-            forceatlas2 = ForceAtlas2(
-                outboundAttractionDistribution=False,
-                linLogMode=lin_log_mode,
-                adjustSizes=False,
-                edgeWeightInfluence=1.0,
-                jitterTolerance=1.0,
-                barnesHutOptimize=barnes_hut_optimize,
-                barnesHutTheta=1.2,
-                multiThreaded=False,
-                scalingRatio=used_scaling,
-                strongGravityMode=False,
-                gravity=used_gravity,
-                verbose=False,
+            cached_df = pd.read_csv(cache_path)
+            if {"id", "x", "y"}.issubset(cached_df.columns):
+                cached_pos = {
+                    row_id: (float(rx), float(ry))
+                    for row_id, rx, ry in zip(cached_df["id"], cached_df["x"], cached_df["y"])
+                }
+                if all(n in cached_pos for n in G_kcore.nodes()):
+                    pos = cached_pos
+                    layout_cached = True
+                    layout_used = "ForceAtlas2 (cached)" if HAS_FA2 else "Cached Layout"
+                    if progress_callback:
+                        progress_callback(0.70, f"Loaded cached layout ({n_nodes:,} nodes)...")
+        except Exception:
+            pos = None
+
+    if pos is None:
+        if progress_callback:
+            progress_callback(
+                0.40,
+                f"Computing layout ({used_iterations} iterations, scaling={used_scaling:.0f}, gravity={used_gravity:.2f})...",
             )
-        except AssertionError:
-            # fa2_modified does not implement linLogMode=True
-            forceatlas2 = ForceAtlas2(
-                outboundAttractionDistribution=False,
-                linLogMode=False,
-                adjustSizes=False,
-                edgeWeightInfluence=1.0,
-                jitterTolerance=1.0,
-                barnesHutOptimize=barnes_hut_optimize,
-                barnesHutTheta=1.2,
-                multiThreaded=False,
-                scalingRatio=used_scaling,
-                strongGravityMode=False,
-                gravity=used_gravity,
-                verbose=False,
-            )
-        pos = forceatlas2.forceatlas2_networkx_layout(G_undirected, pos=None, iterations=iterations)
-        layout_used = "ForceAtlas2"
-    else:
-        pos = nx.spring_layout(G_undirected, iterations=min(iterations, 100), seed=42)
-        layout_used = "Spring Layout (ForceAtlas2 fallback)"
+
+        if HAS_FA2 and ForceAtlas2 is not None:
+            try:
+                forceatlas2 = ForceAtlas2(
+                    outboundAttractionDistribution=False,
+                    linLogMode=lin_log_mode,
+                    adjustSizes=False,
+                    edgeWeightInfluence=1.0,
+                    jitterTolerance=1.0,
+                    barnesHutOptimize=barnes_hut_optimize,
+                    barnesHutTheta=1.2,
+                    multiThreaded=False,
+                    scalingRatio=used_scaling,
+                    strongGravityMode=False,
+                    gravity=used_gravity,
+                    verbose=False,
+                )
+            except AssertionError:
+                # fa2_modified does not implement linLogMode=True
+                forceatlas2 = ForceAtlas2(
+                    outboundAttractionDistribution=False,
+                    linLogMode=False,
+                    adjustSizes=False,
+                    edgeWeightInfluence=1.0,
+                    jitterTolerance=1.0,
+                    barnesHutOptimize=barnes_hut_optimize,
+                    barnesHutTheta=1.2,
+                    multiThreaded=False,
+                    scalingRatio=used_scaling,
+                    strongGravityMode=False,
+                    gravity=used_gravity,
+                    verbose=False,
+                )
+            pos = forceatlas2.forceatlas2_networkx_layout(G_undirected, pos=None, iterations=used_iterations)
+            layout_used = "ForceAtlas2"
+        else:
+            pos = nx.spring_layout(G_undirected, iterations=min(used_iterations, 100), seed=42)
+            layout_used = "Spring Layout (ForceAtlas2 fallback)"
+
+        # Persist layout immediately so subsequent style/algorithm renders finish in seconds
+        if use_layout_cache:
+            try:
+                pd.DataFrame(
+                    {
+                        "id": list(G_kcore.nodes()),
+                        "x": [pos[n][0] for n in G_kcore.nodes()],
+                        "y": [pos[n][1] for n in G_kcore.nodes()],
+                    }
+                ).to_csv(cache_path, index=False)
+            except Exception:
+                pass
 
     if progress_callback:
         progress_callback(0.75, "Building Datashader canvas & bundling edges...")
@@ -369,7 +458,7 @@ def render_sna_graph(
                 nodes_df,
                 edges_df,
                 curvature=edge_curvature,
-                n_segments=10,
+                n_segments=n_segments,
             )
             if color_edges_by_community:
                 agg_edges = cvs.line(edges_ds, x="x", y="y", agg=ds.count_cat("community"))
@@ -402,18 +491,31 @@ def render_sna_graph(
     bg = Image.new("RGBA", (plot_size, plot_size), bg_rgba)
     bg.paste(img_edges_pil, (0, 0), img_edges_pil)
 
-    # Draw degree-scaled community node circles (smaller first, hubs on top)
-    node_layer = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
-    draw_nodes = ImageDraw.Draw(node_layer)
+    # Hybrid node drawing: Datashader for fast bulk background nodes, PIL for crisp hubs
     base_min_r = max(0.8, auto_params["min_node_r"] + max(0, node_spread_px - 2) * 0.6)
     base_max_r = max(14.0, auto_params["max_node_r"] * (plot_size / 1200.0))
     border_rgba = (15, 23, 42, 140) if is_dark else (255, 255, 255, 190)
 
-    nodes_sorted_asc = nodes_df.sort_values(by="degree", ascending=True)
-    for node_id, row in nodes_sorted_asc.iterrows():
+    norms = np.sqrt(np.maximum(nodes_df["degree"].to_numpy(dtype=np.float64), 0.0) / max_deg)
+    nodes_df["radius"] = base_min_r + norms * (base_max_r - base_min_r)
+
+    small_mask = nodes_df["radius"] < 3.0
+    small_nodes = nodes_df[small_mask]
+    hub_nodes = nodes_df[~small_mask].sort_values(by="degree", ascending=True)
+
+    if not small_nodes.empty:
+        agg_small = cvs.points(small_nodes, x="x", y="y", agg=ds.count_cat("community"))
+        img_small = tf.shade(agg_small, color_key=color_key, how="eq_hist", min_alpha=150)
+        if base_min_r >= 1.5:
+            img_small = tf.spread(img_small, px=1)
+        img_small_pil = img_small.to_pil()
+        bg.paste(img_small_pil, (0, 0), img_small_pil)
+
+    node_layer = Image.new("RGBA", (plot_size, plot_size), (0, 0, 0, 0))
+    draw_nodes = ImageDraw.Draw(node_layer)
+    for _node_id, row in hub_nodes.iterrows():
         px, py = _to_px(float(row["x"]), float(row["y"]))
-        norm = np.sqrt(max(float(row["degree"]), 0.0) / max_deg)
-        radius = base_min_r + norm * (base_max_r - base_min_r)
+        radius = float(row["radius"])
         fill_rgba = _hex_to_rgba(color_key.get(str(row["community"]), other_color), alpha=220)
         draw_nodes.ellipse(
             [px - radius, py - radius, px + radius, py + radius],
@@ -507,5 +609,6 @@ def render_sna_graph(
         "kcore_nodes": n_nodes,
         "kcore_edges": n_edges,
         "kcore_graph": G_kcore,
-        "layout_used": f"{layout_used} (scaling={used_scaling:.0f}, gravity={used_gravity:.2f})",
+        "layout_used": f"{layout_used} (iter={used_iterations}, scaling={used_scaling:.0f}, gravity={used_gravity:.2f})",
+        "layout_cached": layout_cached,
     }

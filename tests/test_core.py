@@ -293,3 +293,35 @@ def test_lda_community_tuning_and_render():
     )
     assert vis["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
     assert vis["kcore_nodes"] > 0
+
+
+def test_layout_cache_and_adaptive_render(tmp_path):
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+
+    # First render computes and saves layout cache
+    res1 = render_sna_graph(
+        G,
+        k_core_val=2,
+        community_algo="Louvain",
+        iterations=15,
+        plot_size=250,
+        use_layout_cache=True,
+        cache_dir=str(tmp_path),
+    )
+    assert res1["layout_cached"] is False
+    assert res1["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Second render reuses cached layout even with a different community algorithm
+    res2 = render_sna_graph(
+        G,
+        k_core_val=2,
+        community_algo="Leiden",
+        iterations=15,
+        plot_size=250,
+        use_layout_cache=True,
+        cache_dir=str(tmp_path),
+    )
+    assert res2["layout_cached"] is True
+    assert "cached" in res2["layout_used"]
+    assert res2["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
