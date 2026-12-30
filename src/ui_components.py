@@ -253,3 +253,63 @@ def show_load_tuning_modal(storage: StorageManager, on_load: Callable) -> None:
 
     if st.button("Cancel", use_container_width=True, key="modal_cancel_tune"):
         st.rerun()
+
+
+@st.dialog("Top 10 Nodes per Community", width="large")
+def show_community_top_nodes_modal(legend_df, community_top_nodes: dict) -> None:
+    """Modal dialog displaying Top 10 nodes per community with metrics and CSV export."""
+    import pandas as pd
+
+    st.caption(
+        "**Followers**: jumlah pengikut akun (popularitas umum) · "
+        "**In-Degree**: total interaksi/retweet yang *diterima* (seberapa besar menjadi pusat perhatian) · "
+        "**Out-Degree**: total interaksi/retweet yang *dilakukan* (keaktifan menyebarkan konten) · "
+        "**Eigenvector**: pengaruh akun berdasarkan keterhubungannya dengan akun berpengaruh lain."
+    )
+
+    combined_frames = []
+    available_comms = []
+    for _, row in legend_df.iterrows():
+        c_name = row["Community"]
+        top_df = community_top_nodes.get(c_name)
+        if top_df is not None and not top_df.empty:
+            available_comms.append((c_name, row["Color"], int(row["Nodes"]), top_df))
+            frame = top_df.copy()
+            frame.insert(0, "Community", c_name)
+            combined_frames.append(frame)
+
+    if not available_comms:
+        st.info("No community node data available.")
+        return
+
+    combined_df = pd.concat(combined_frames, ignore_index=True)
+
+    st.download_button(
+        "Download All Top 10 Nodes (CSV)",
+        data=combined_df.to_csv(index=False).encode("utf-8"),
+        file_name="community_top10_nodes.csv",
+        mime="text/csv",
+        type="primary",
+        use_container_width=True,
+        key="modal_dl_all_top10",
+    )
+
+    tabs = st.tabs([f"{c_name} ({c_nodes:,})" for c_name, _, c_nodes, _ in available_comms])
+    for tab, (c_name, c_color, c_nodes, top_df) in zip(tabs, available_comms):
+        with tab:
+            st.markdown(
+                f"<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px;'>"
+                f"<span style='width:12px;height:12px;border-radius:3px;background:{c_color};display:inline-block;'></span>"
+                f"<span><b>{c_name}</b> — {c_nodes:,} nodes</span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+            st.dataframe(top_df, use_container_width=True, hide_index=True)
+            safe_key = str(c_name).lower().replace(" ", "_")
+            st.download_button(
+                f"Download {c_name} Top 10 (CSV)",
+                data=top_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"{safe_key}_top10_nodes.csv",
+                mime="text/csv",
+                key=f"modal_dl_{safe_key}",
+            )

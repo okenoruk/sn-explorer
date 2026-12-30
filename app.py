@@ -52,6 +52,7 @@ from src.ui_components import (
     inject_custom_css,
     render_kpi_grid,
     run_with_progress,
+    show_community_top_nodes_modal,
     show_google_auth_modal,
     show_load_tuning_modal,
 )
@@ -985,31 +986,15 @@ with tab_graph:
                         unsafe_allow_html=True,
                     )
 
-            comm_top_nodes = gres.get("community_top_nodes", {})
-            if comm_top_nodes:
-                st.markdown("#### Top 10 Nodes per Community")
-                st.caption(
-                    "**Followers**: jumlah pengikut akun (popularitas umum) · "
-                    "**In-Degree**: total interaksi/retweet yang *diterima* (seberapa besar menjadi pusat perhatian) · "
-                    "**Out-Degree**: total interaksi/retweet yang *dilakukan* (keaktifan menyebarkan konten) · "
-                    "**Eigenvector**: pengaruh akun berdasarkan keterhubungannya dengan akun berpengaruh lain."
-                )
-                for _, row in gres["legend_df"].iterrows():
-                    c_name = row["Community"]
-                    c_color = row["Color"]
-                    c_nodes = int(row["Nodes"])
-                    top_df = comm_top_nodes.get(c_name)
-                    if top_df is None or top_df.empty:
-                        continue
-                    with st.expander(f"{c_name} ({c_nodes:,} nodes) — Top 10 Accounts", expanded=False):
-                        st.markdown(
-                            f"<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px;'>"
-                            f"<span style='width:12px;height:12px;border-radius:3px;background:{c_color};display:inline-block;'></span>"
-                            f"<span><b>{c_name}</b></span>"
-                            f"</div>",
-                            unsafe_allow_html=True,
-                        )
-                        st.dataframe(top_df, use_container_width=True, hide_index=True)
+                comm_top_nodes = gres.get("community_top_nodes", {})
+                if comm_top_nodes:
+                    st.write("")
+                    if st.button(
+                        "View Top 10 Nodes per Community",
+                        use_container_width=True,
+                        key="btn_open_comm_top10_modal",
+                    ):
+                        show_community_top_nodes_modal(gres["legend_df"], comm_top_nodes)
 
 
 # ==============================================================================

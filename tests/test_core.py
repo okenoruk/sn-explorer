@@ -325,3 +325,7 @@ def test_layout_cache_and_adaptive_render(tmp_path):
     assert res2["layout_cached"] is True
     assert "cached" in res2["layout_used"]
     assert res2["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"
+    assert "community_top_nodes" in res2
+    assert len(res2["community_top_nodes"]) > 0
+    first_df = next(iter(res2["community_top_nodes"].values()))
+    assert {"Account", "Followers", "In_Degree", "Out_Degree", "Eigenvector"}.issubset(first_df.columns)
