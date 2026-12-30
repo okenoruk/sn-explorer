@@ -671,7 +671,7 @@ with tab_comm:
 
             include_lda_tune = st.checkbox(
                 "Include Link-Based LDA (single baseline run per K-Core)",
-                value=True,
+                value=False,
                 help="LDA groups nodes by similar neighbors (structural equivalence), so it typically produces negative modularity on retweet networks. Runs once per K-Core by default.",
             )
             tune_lda_k_raw, tune_lda_a_raw, tune_lda_b_raw, tune_lda_iter = "4", "0.1", "0.1", 15
