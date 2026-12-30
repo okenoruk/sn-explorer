@@ -801,7 +801,7 @@ with tab_comm:
                                         curved_edges=True,
                                         edge_curvature=0.18,
                                         color_edges_by_community=True,
-                                        clip_outliers=False,
+                                        clip_outliers=True,
                                         use_layout_cache=True,
                                         progress_callback=cb,
                                     ),
@@ -890,7 +890,11 @@ with tab_graph:
             lin_log = r1.checkbox("LinLog Mode (if supported)", value=False)
             barnes_hut = r2.checkbox("Barnes-Hut Optimization", value=True)
             spread_px = r3.slider("Node Base Size", 0, 5, 2)
-            clip_outliers = r4.checkbox("Clip Outliers", value=False, help="Off = keep all outlier communities inside canvas.")
+            clip_outliers = r4.checkbox(
+                "Smart Zoom (Focus Main Network)",
+                value=True,
+                help="Frames around the Largest Connected Component and trims extreme outliers so isolated specks don't shrink the graph.",
+            )
 
             e1, e2, e3, e4 = st.columns(4)
             show_labels = e1.checkbox("Show Node Labels", value=True, help="Larger labels for higher-degree hubs with overlap avoidance.")
@@ -980,6 +984,32 @@ with tab_graph:
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+
+            comm_top_nodes = gres.get("community_top_nodes", {})
+            if comm_top_nodes:
+                st.markdown("#### Top 10 Nodes per Community")
+                st.caption(
+                    "**Followers**: jumlah pengikut akun (popularitas umum) · "
+                    "**In-Degree**: total interaksi/retweet yang *diterima* (seberapa besar menjadi pusat perhatian) · "
+                    "**Out-Degree**: total interaksi/retweet yang *dilakukan* (keaktifan menyebarkan konten) · "
+                    "**Eigenvector**: pengaruh akun berdasarkan keterhubungannya dengan akun berpengaruh lain."
+                )
+                for _, row in gres["legend_df"].iterrows():
+                    c_name = row["Community"]
+                    c_color = row["Color"]
+                    c_nodes = int(row["Nodes"])
+                    top_df = comm_top_nodes.get(c_name)
+                    if top_df is None or top_df.empty:
+                        continue
+                    with st.expander(f"{c_name} ({c_nodes:,} nodes) — Top 10 Accounts", expanded=False):
+                        st.markdown(
+                            f"<div style='display:flex;align-items:center;gap:8px;margin-bottom:8px;'>"
+                            f"<span style='width:12px;height:12px;border-radius:3px;background:{c_color};display:inline-block;'></span>"
+                            f"<span><b>{c_name}</b></span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                        st.dataframe(top_df, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================

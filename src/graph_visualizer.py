@@ -221,7 +221,7 @@ def render_sna_graph(
     curved_edges: bool = True,
     edge_curvature: float = 0.18,
     color_edges_by_community: bool = True,
-    clip_outliers: bool = False,
+    clip_outliers: bool = True,
     use_layout_cache: bool = True,
     cache_dir: str = "./storage",
     progress_callback: Optional[Callable[[float, str], None]] = None,
@@ -416,15 +416,30 @@ def render_sna_graph(
     )
 
     if clip_outliers:
-        x_min, x_max = nodes_df["x"].quantile([0.005, 0.995])
-        y_min, y_max = nodes_df["y"].quantile([0.005, 0.995])
+        # Frame around the Largest Connected Component so isolated floating specks
+        # never zoom out the entire canvas into empty whitespace.
+        comps = list(nx.connected_components(G_undirected))
+        if comps:
+            lcc_nodes = max(comps, key=len)
+            frame_df = nodes_df.loc[nodes_df.index.isin(lcc_nodes)]
+        else:
+            frame_df = nodes_df
+        x_min, x_max = frame_df["x"].quantile([0.01, 0.99])
+        y_min, y_max = frame_df["y"].quantile([0.01, 0.99])
     else:
         x_min, x_max = float(nodes_df["x"].min()), float(nodes_df["x"].max())
         y_min, y_max = float(nodes_df["y"].min()), float(nodes_df["y"].max())
+
     span_x = max(x_max - x_min, 1e-6)
     span_y = max(y_max - y_min, 1e-6)
-    margin_x = span_x * 0.06
-    margin_y = span_y * 0.06
+    # Use a square viewport centered on the content so the graph fills the canvas without distortion
+    half_span = max(span_x, span_y) * 0.56
+    cx = (x_min + x_max) * 0.5
+    cy = (y_min + y_max) * 0.5
+    x_min, x_max = cx - half_span, cx + half_span
+    y_min, y_max = cy - half_span, cy + half_span
+    margin_x = 0.0
+    margin_y = 0.0
 
     cvs = ds.Canvas(
         plot_width=plot_size,
@@ -600,12 +615,60 @@ def render_sna_graph(
     if other_count > 0:
         legend_rows.append({"Community": "Other", "Color": other_color, "Nodes": other_count})
 
+    # Compute Top-10 nodes per community (followers + degree & eigenvector centrality)
+    if G_kcore.is_directed():
+        in_deg_map = dict(G_kcore.in_degree(weight="weight"))
+        out_deg_map = dict(G_kcore.out_degree(weight="weight"))
+    else:
+        in_deg_map = dict(G_kcore.degree(weight="weight"))
+        out_deg_map = in_deg_map
+
+    try:
+        eig_map = nx.eigenvector_centrality(G_undirected, weight="weight", max_iter=500, tol=1e-04)
+    except Exception:
+        eig_map = {}
+
+    community_top_nodes: dict[str, pd.DataFrame] = {}
+    for cid in top_communities:
+        comm_label = f"Comm {cid}"
+        members_df = nodes_df[nodes_df["community"] == comm_label].sort_values(by="degree", ascending=False).head(10)
+        rows = []
+        for node_id in members_df.index:
+            node_attr = G_kcore.nodes[node_id]
+            rows.append(
+                {
+                    "Account": str(node_id),
+                    "Followers": int(node_attr.get("followers_count", 0) or 0),
+                    "In_Degree": int(round(float(in_deg_map.get(node_id, 0)))),
+                    "Out_Degree": int(round(float(out_deg_map.get(node_id, 0)))),
+                    "Eigenvector": round(float(eig_map.get(node_id, 0.0)), 6),
+                }
+            )
+        community_top_nodes[comm_label] = pd.DataFrame(rows)
+
+    if other_count > 0:
+        other_members = nodes_df[nodes_df["community"] == "Other"].sort_values(by="degree", ascending=False).head(10)
+        other_rows = []
+        for node_id in other_members.index:
+            node_attr = G_kcore.nodes[node_id]
+            other_rows.append(
+                {
+                    "Account": str(node_id),
+                    "Followers": int(node_attr.get("followers_count", 0) or 0),
+                    "In_Degree": int(round(float(in_deg_map.get(node_id, 0)))),
+                    "Out_Degree": int(round(float(out_deg_map.get(node_id, 0)))),
+                    "Eigenvector": round(float(eig_map.get(node_id, 0.0)), 6),
+                }
+            )
+        community_top_nodes["Other"] = pd.DataFrame(other_rows)
+
     if progress_callback:
         progress_callback(1.0, "SNA Graph rendered!")
 
     return {
         "image_bytes": buf.getvalue(),
         "legend_df": pd.DataFrame(legend_rows),
+        "community_top_nodes": community_top_nodes,
         "kcore_nodes": n_nodes,
         "kcore_edges": n_edges,
         "kcore_graph": G_kcore,
