@@ -155,6 +155,8 @@ def test_kcore_and_custom_resolution_tuning():
         "community_algo": "Leiden (CPM)",
         "resolution": 0.73,
         "infomap_trials": 10,
+        "lpa_trials": 5,
+        "lpa_weighted": True,
         "lda_n_components": 10,
         "lda_alpha": 0.1,
         "lda_beta": 0.1,
@@ -329,3 +331,69 @@ def test_layout_cache_and_adaptive_render(tmp_path):
     assert len(res2["community_top_nodes"]) > 0
     first_df = next(iter(res2["community_top_nodes"].values()))
     assert {"Account", "Followers", "In_Degree", "Out_Degree", "Eigenvector"}.issubset(first_df.columns)
+
+
+def test_lpa_consistency_and_export_stem(tmp_path):
+    from src.graph_visualizer import build_export_stem, parse_trial_params
+
+    # Export filename stem contains algo, params, and k
+    stem_louv = build_export_stem("Louvain", "res=1.0", 5)
+    assert "louvain" in stem_louv and "res1.0" in stem_louv and "k5" in stem_louv
+    stem_lpa = build_export_stem("LPA", "mode=weighted, trials=5", 5)
+    assert "lpa" in stem_lpa and "weighted" in stem_lpa and "trials5" in stem_lpa and "k5" in stem_lpa
+
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+
+    # Louvain consistency between tuning and SNA graph rendering
+    tune_df = run_hyperparameter_tuning(
+        G,
+        leiden_objectives=[],
+        leiden_resolutions=[],
+        infomap_trials=[],
+        louvain_resolutions=[1.0],
+        k_core_values=[2],
+        lpa_trials=[3],
+        lpa_weighted=True,
+    )
+    assert len(tune_df) == 2
+    louv_row = tune_df[tune_df["Algoritma"] == "Louvain"].iloc[0]
+    lpa_row = tune_df[tune_df["Algoritma"] == "LPA"].iloc[0]
+
+    parsed_louv = parse_trial_params(louv_row["K-Core"], louv_row["Algoritma"], louv_row["Parameter"])
+    vis_louv = render_sna_graph(
+        G,
+        k_core_val=parsed_louv["k_core_val"],
+        community_algo=parsed_louv["community_algo"],
+        resolution=parsed_louv["resolution"],
+        iterations=10,
+        plot_size=200,
+        use_layout_cache=False,
+        cache_dir=str(tmp_path),
+    )
+    assert vis_louv["total_communities"] == int(louv_row["Jumlah Komunitas"])
+    assert "louvain" in vis_louv["export_stem"] and "k2" in vis_louv["export_stem"]
+
+    # LPA parsing, comparison, and rendering
+    comp_df, dist_map = run_community_detection(G, ["LPA"], lpa_weighted=True, lpa_trials=3)
+    assert len(comp_df) == 1 and "LPA" in dist_map
+
+    parsed_lpa = parse_trial_params(lpa_row["K-Core"], lpa_row["Algoritma"], lpa_row["Parameter"])
+    assert parsed_lpa["community_algo"] == "LPA"
+    assert parsed_lpa["lpa_trials"] == 3
+    assert parsed_lpa["lpa_weighted"] is True
+
+    vis_lpa = render_sna_graph(
+        G,
+        k_core_val=parsed_lpa["k_core_val"],
+        community_algo=parsed_lpa["community_algo"],
+        lpa_trials=parsed_lpa["lpa_trials"],
+        lpa_weighted=parsed_lpa["lpa_weighted"],
+        iterations=10,
+        plot_size=200,
+        use_layout_cache=False,
+        cache_dir=str(tmp_path),
+    )
+    assert vis_lpa["total_communities"] == int(lpa_row["Jumlah Komunitas"])
+    assert "lpa" in vis_lpa["export_stem"] and "k2" in vis_lpa["export_stem"]
+    assert vis_lpa["image_bytes"][:8] == b"\x89PNG\r\n\x1a\n"

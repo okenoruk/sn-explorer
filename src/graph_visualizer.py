@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 from typing import Callable, Optional
 
-from community import community_louvain
 import datashader as ds
 from datashader.bundling import connect_edges
 import datashader.transfer_functions as tf
@@ -16,7 +16,13 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
-from src.community_engine import networkx_to_igraph, run_lda_partition
+from src.community_engine import (
+    DEFAULT_COMMUNITY_SEED,
+    networkx_to_igraph,
+    run_lda_partition,
+    run_lpa_partition,
+    set_igraph_seed,
+)
 from src.config import COMMUNITY_PALETTE, COMMUNITY_PALETTE_LIGHT
 
 try:
@@ -97,10 +103,31 @@ def _build_curved_edges_df(
     return df_curves
 
 
+def build_export_stem(
+    algo_label: str,
+    param_label: str,
+    k_core_val: int,
+) -> str:
+    """Build a filesystem-safe stem containing algorithm, parameters, and K-Core value.
+
+    Example: `louvain_res1.0_k5`, `leiden_modularity_res0.75_k1`, `lpa_weighted_trials5_k5`.
+    """
+    def _slug(text: str) -> str:
+        s = str(text).strip().lower()
+        s = s.replace("(", "_").replace(")", "").replace("=", "").replace(",", "_")
+        s = re.sub(r"[^a-z0-9._-]+", "_", s)
+        s = re.sub(r"_+", "_", s).strip("_")
+        return s
+
+    parts = [_slug(algo_label)]
+    if param_label and str(param_label).strip():
+        parts.append(_slug(param_label))
+    parts.append(f"k{int(k_core_val)}")
+    return "_".join(p for p in parts if p)
+
+
 def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> dict:
     """Parse a hyperparameter tuning table row into `render_sna_graph` arguments."""
-    import re
-
     k_match = re.search(r"k=(\d+)", str(k_core_label))
     k_val = int(k_match.group(1)) if k_match else 0
 
@@ -108,7 +135,10 @@ def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> 
     resolution = float(res_match.group(1)) if res_match else 1.0
 
     trials_match = re.search(r"trials=(\d+)", str(param_label))
-    infomap_trials = int(trials_match.group(1)) if trials_match else 10
+    parsed_trials = int(trials_match.group(1)) if trials_match else 10
+
+    mode_match = re.search(r"mode=(weighted|unweighted)", str(param_label), re.IGNORECASE)
+    lpa_weighted = (mode_match.group(1).lower() == "weighted") if mode_match else True
 
     lda_k_match = re.search(r"k=(\d+)", str(param_label))
     lda_a_match = re.search(r"a=([0-9.]+)", str(param_label))
@@ -118,7 +148,9 @@ def parse_trial_params(k_core_label: str, algo_label: str, param_label: str) -> 
         "k_core_val": k_val,
         "community_algo": str(algo_label),
         "resolution": resolution,
-        "infomap_trials": infomap_trials,
+        "infomap_trials": parsed_trials,
+        "lpa_trials": parsed_trials if "lpa" in str(algo_label).lower() else 5,
+        "lpa_weighted": lpa_weighted,
         "lda_n_components": int(lda_k_match.group(1)) if lda_k_match else 10,
         "lda_alpha": float(lda_a_match.group(1)) if lda_a_match else 0.1,
         "lda_beta": float(lda_b_match.group(1)) if lda_b_match else 0.1,
@@ -203,10 +235,13 @@ def render_sna_graph(
     community_algo: str = "Louvain",
     resolution: float = 1.0,
     infomap_trials: int = 10,
+    lpa_trials: int = 5,
+    lpa_weighted: bool = True,
     lda_n_components: int = 10,
     lda_alpha: float = 0.1,
     lda_beta: float = 0.1,
     lda_max_iter: int = 15,
+    seed: int = DEFAULT_COMMUNITY_SEED,
     top_k_communities: int = 10,
     iterations: Optional[int] = None,
     scaling_ratio: Optional[float] = None,
@@ -228,8 +263,11 @@ def render_sna_graph(
 ) -> dict:
     """Filter graph to K-Core, compute layout & communities, and render with Datashader.
 
+    Uses the exact same `igraph` community detection routines and deterministic seed as
+    `src.community_engine` so community counts match hyperparameter tuning results.
+
     Supports `k_core_val=0` for the full unfiltered graph and community algorithms:
-    `Louvain`, `Leiden`, `Leiden (modularity)`, `Leiden (CPM)`, and `Infomap`.
+    `Louvain`, `Leiden`, `Leiden (modularity)`, `Leiden (CPM)`, `Infomap`, `LPA`, and `LDA`.
 
     Returns:
         Dictionary with:
@@ -263,11 +301,13 @@ def render_sna_graph(
         progress_callback(0.22, f"Detecting communities ({community_algo}) on {n_nodes:,} nodes...")
 
     G_undirected = G_kcore.to_undirected() if G_kcore.is_directed() else G_kcore
+    g_ig = networkx_to_igraph(G_kcore)
+    g_ig_undirected = g_ig.as_undirected(combine_edges="sum") if g_ig.is_directed() else g_ig
     algo_lower = community_algo.lower()
 
+    set_igraph_seed(seed)
     if "leiden" in algo_lower:
         obj = "CPM" if "cpm" in algo_lower else "modularity"
-        g_ig = networkx_to_igraph(G_kcore)
         part_ig = g_ig.community_leiden(
             objective_function=obj,
             weights="weight",
@@ -275,22 +315,36 @@ def render_sna_graph(
             n_iterations=-1,
         )
         partition = {name: cid for name, cid in zip(g_ig.vs["name"], part_ig.membership)}
+        param_desc = f"res={resolution}"
     elif "infomap" in algo_lower:
-        g_ig = networkx_to_igraph(G_kcore)
         part_ig = g_ig.community_infomap(edge_weights="weight", trials=int(infomap_trials))
         partition = {name: cid for name, cid in zip(g_ig.vs["name"], part_ig.membership)}
+        param_desc = f"trials={int(infomap_trials)}"
+    elif "lpa" in algo_lower:
+        part_ig = run_lpa_partition(
+            g_ig_undirected,
+            use_weights=lpa_weighted,
+            trials=lpa_trials,
+            seed=seed,
+        )
+        partition = {name: cid for name, cid in zip(g_ig_undirected.vs["name"], part_ig.membership)}
+        mode_str = "weighted" if lpa_weighted else "unweighted"
+        param_desc = f"mode={mode_str}, trials={int(lpa_trials)}"
     elif "lda" in algo_lower:
-        g_ig_u = networkx_to_igraph(G_undirected)
         part_ig = run_lda_partition(
-            g_ig_u,
+            g_ig_undirected,
             n_components=lda_n_components,
             alpha=lda_alpha,
             beta=lda_beta,
             max_iter=lda_max_iter,
+            random_state=seed,
         )
-        partition = {name: cid for name, cid in zip(g_ig_u.vs["name"], part_ig.membership)}
-    else:
-        partition = community_louvain.best_partition(G_undirected, resolution=resolution)
+        partition = {name: cid for name, cid in zip(g_ig_undirected.vs["name"], part_ig.membership)}
+        param_desc = f"k={lda_n_components}, a={lda_alpha}, b={lda_beta}"
+    else:  # Louvain — matches community_engine.py (igraph multilevel with summed edge weights)
+        part_ig = g_ig_undirected.community_multilevel(weights="weight", resolution=resolution)
+        partition = {name: cid for name, cid in zip(g_ig_undirected.vs["name"], part_ig.membership)}
+        param_desc = f"res={resolution}"
 
     comm_series = pd.Series(partition)
     comm_counts = comm_series.value_counts()
@@ -665,10 +719,17 @@ def render_sna_graph(
     if progress_callback:
         progress_callback(1.0, "SNA Graph rendered!")
 
+    export_stem = build_export_stem(community_algo, param_desc, k_core_val)
+
     return {
         "image_bytes": buf.getvalue(),
         "legend_df": pd.DataFrame(legend_rows),
         "community_top_nodes": community_top_nodes,
+        "total_communities": int(len(comm_counts)),
+        "export_stem": export_stem,
+        "algo_label": str(community_algo),
+        "param_label": param_desc,
+        "k_core_val": int(k_core_val),
         "kcore_nodes": n_nodes,
         "kcore_edges": n_edges,
         "kcore_graph": G_kcore,

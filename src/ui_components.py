@@ -256,9 +256,17 @@ def show_load_tuning_modal(storage: StorageManager, on_load: Callable) -> None:
 
 
 @st.dialog("Top 10 Nodes per Community", width="large")
-def show_community_top_nodes_modal(legend_df, community_top_nodes: dict) -> None:
-    """Modal dialog displaying Top 10 nodes per community with metrics and CSV export."""
+def show_community_top_nodes_modal(
+    legend_df,
+    community_top_nodes: dict,
+    export_stem: str = "community",
+    run_info: str = "",
+) -> None:
+    """Modal dialog displaying Top 10 nodes per community with metrics and labeled CSV export."""
     import pandas as pd
+
+    if run_info:
+        st.info(f"**Configuration:** {run_info}")
 
     st.caption(
         "**Followers**: jumlah pengikut akun (popularitas umum) · "
@@ -283,11 +291,12 @@ def show_community_top_nodes_modal(legend_df, community_top_nodes: dict) -> None
         return
 
     combined_df = pd.concat(combined_frames, ignore_index=True)
+    all_filename = f"top10_all_{export_stem}.csv"
 
     st.download_button(
-        "Download All Top 10 Nodes (CSV)",
+        f"Download All Top 10 Nodes ({all_filename})",
         data=combined_df.to_csv(index=False).encode("utf-8"),
-        file_name="community_top10_nodes.csv",
+        file_name=all_filename,
         mime="text/csv",
         type="primary",
         use_container_width=True,
@@ -305,11 +314,12 @@ def show_community_top_nodes_modal(legend_df, community_top_nodes: dict) -> None
                 unsafe_allow_html=True,
             )
             st.dataframe(top_df, use_container_width=True, hide_index=True)
-            safe_key = str(c_name).lower().replace(" ", "_")
+            safe_comm = str(c_name).lower().replace(" ", "_")
+            comm_filename = f"top10_{safe_comm}_{export_stem}.csv"
             st.download_button(
-                f"Download {c_name} Top 10 (CSV)",
+                f"Download {c_name} Top 10 ({comm_filename})",
                 data=top_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"{safe_key}_top10_nodes.csv",
+                file_name=comm_filename,
                 mime="text/csv",
-                key=f"modal_dl_{safe_key}",
+                key=f"modal_dl_{safe_comm}",
             )

@@ -1,14 +1,23 @@
-"""Community detection (Leiden, Infomap, Louvain), evaluation metrics, and hyperparameter tuning."""
+"""Community detection (Leiden, Infomap, Louvain, LPA, LDA), evaluation metrics, and hyperparameter tuning."""
 
 from __future__ import annotations
 
 from collections import defaultdict
+import random
 import time
 from typing import Callable, Optional
 
 import igraph as ig
 import networkx as nx
 import pandas as pd
+
+
+DEFAULT_COMMUNITY_SEED = 42
+
+
+def set_igraph_seed(seed: int = DEFAULT_COMMUNITY_SEED) -> None:
+    """Seed igraph's RNG deterministically so tuning and rendering produce identical partitions."""
+    ig.set_random_number_generator(random.Random(seed))
 
 
 def networkx_to_igraph(G: nx.Graph) -> ig.Graph:
@@ -135,6 +144,37 @@ def run_lda_partition(
     return ig.VertexClustering(g_ig_undirected, membership=membership)
 
 
+def run_lpa_partition(
+    g_ig_undirected: ig.Graph,
+    use_weights: bool = True,
+    trials: int = 1,
+    seed: int = DEFAULT_COMMUNITY_SEED,
+):
+    """Run Label Propagation Algorithm (LPA) on an undirected igraph graph.
+
+    Runs `trials` independent seeded iterations and returns the partition with
+    the highest modularity.
+    """
+    n_nodes = g_ig_undirected.vcount()
+    if n_nodes < 2:
+        return ig.VertexClustering(g_ig_undirected, membership=[0] * n_nodes)
+
+    weight_attr = "weight" if (use_weights and "weight" in g_ig_undirected.es.attributes()) else None
+    n_trials = max(1, int(trials))
+
+    best_part = None
+    best_mod = float("-inf")
+    for t_idx in range(n_trials):
+        set_igraph_seed(seed + t_idx)
+        part = g_ig_undirected.community_label_propagation(weights=weight_attr)
+        mod = g_ig_undirected.modularity(part.membership, weights=weight_attr)
+        if mod > best_mod or best_part is None:
+            best_mod = mod
+            best_part = part
+
+    return best_part
+
+
 def run_community_detection(
     G: nx.Graph,
     algorithms: list[str],
@@ -142,10 +182,13 @@ def run_community_detection(
     leiden_resolution: float = 1.0,
     infomap_trials: int = 10,
     louvain_resolution: float = 1.0,
+    lpa_weighted: bool = True,
+    lpa_trials: int = 5,
     lda_n_components: int = 10,
     lda_alpha: float = 0.1,
     lda_beta: float = 0.1,
     lda_max_iter: int = 15,
+    seed: int = DEFAULT_COMMUNITY_SEED,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
     """Run selected community detection algorithms and return comparison + size distributions."""
@@ -167,6 +210,7 @@ def run_community_detection(
         if progress_callback:
             progress_callback(base_pct, f"Running {algo} community detection...")
 
+        set_igraph_seed(seed)
         if algo == "Leiden":
             kwargs = {"objective_function": leiden_obj, "weights": "weight", "n_iterations": -1}
             if leiden_obj == "CPM" or leiden_resolution != 1.0:
@@ -185,6 +229,20 @@ def run_community_detection(
             mod = g_ig_undirected.modularity(partition.membership, weights="weight")
             cov, cond = evaluate_community(partition, g_ig_undirected)
             param_str = f"res={louvain_resolution}"
+        elif algo == "LPA":
+            partition = run_lpa_partition(
+                g_ig_undirected,
+                use_weights=lpa_weighted,
+                trials=lpa_trials,
+                seed=seed,
+            )
+            mod = g_ig_undirected.modularity(
+                partition.membership,
+                weights="weight" if lpa_weighted else None,
+            )
+            cov, cond = evaluate_community(partition, g_ig_undirected)
+            mode_str = "weighted" if lpa_weighted else "unweighted"
+            param_str = f"mode={mode_str}, trials={int(lpa_trials)}"
         elif algo == "LDA":
             partition = run_lda_partition(
                 g_ig_undirected,
@@ -192,6 +250,7 @@ def run_community_detection(
                 alpha=lda_alpha,
                 beta=lda_beta,
                 max_iter=lda_max_iter,
+                random_state=seed,
             )
             mod = g_ig_undirected.modularity(partition.membership, weights="weight")
             cov, cond = evaluate_community(partition, g_ig_undirected)
@@ -238,21 +297,27 @@ def run_hyperparameter_tuning(
     infomap_trials: list[int],
     louvain_resolutions: list[float],
     k_core_values: Optional[list[int]] = None,
+    lpa_trials: Optional[list[int]] = None,
+    lpa_weighted: bool = True,
     lda_k_values: Optional[list[int]] = None,
     lda_alphas: Optional[list[float]] = None,
     lda_betas: Optional[list[float]] = None,
     lda_max_iter: int = 15,
+    seed: int = DEFAULT_COMMUNITY_SEED,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> pd.DataFrame:
-    """Grid-search hyperparameters (including K-Core filters) across Leiden, Infomap, Louvain, and LDA.
+    """Grid-search hyperparameters (including K-Core filters) across Leiden, Infomap, Louvain, LPA, and LDA.
 
     Args:
         k_core_values: List of k-core thresholds to evaluate. Use `0` for the full graph
             (no k-core filtering). Defaults to `[0]` when omitted.
+        lpa_trials: List of trial counts for Label Propagation Algorithm (picks best modularity).
+        lpa_weighted: Whether LPA uses edge weights.
         lda_k_values: List of topic/community counts `n_components` for Link-Based LDA.
         lda_alphas: List of `doc_topic_prior` values (smaller values yield sharper assignments).
         lda_betas: List of `topic_word_prior` values (smaller values sharpen neighbor profiles).
         lda_max_iter: Maximum EM iterations for LDA variational inference.
+        seed: Deterministic RNG seed shared with `render_sna_graph` for consistent counts.
     """
     if progress_callback:
         progress_callback(0.05, "Preparing graph(s) for hyperparameter tuning...")
@@ -271,6 +336,9 @@ def run_hyperparameter_tuning(
         algo_tasks.append(("Infomap", None, int(t)))
     for res in louvain_resolutions:
         algo_tasks.append(("Louvain", None, float(res)))
+    if lpa_trials:
+        for lt in lpa_trials:
+            algo_tasks.append(("LPA", None, (bool(lpa_weighted), int(lt))))
     if lda_k_values:
         alphas = lda_alphas if lda_alphas else [0.1]
         betas = lda_betas if lda_betas else [0.1]
@@ -313,6 +381,10 @@ def run_hyperparameter_tuning(
                 if algo == "LDA":
                     lk, la, lb = val
                     p_str = f"k={lk}, a={la}, b={lb}"
+                elif algo == "LPA":
+                    w_flag, lt = val
+                    mode_str = "weighted" if w_flag else "unweighted"
+                    p_str = f"mode={mode_str}, trials={int(lt)}"
                 elif algo == "Infomap":
                     p_str = f"trials={int(val)}"
                 else:
@@ -338,6 +410,10 @@ def run_hyperparameter_tuning(
                 if algo == "LDA":
                     lk, la, lb = val
                     label = f"{k_label} | LDA (k={lk}, a={la}, b={lb})"
+                elif algo == "LPA":
+                    w_flag, lt = val
+                    mode_str = "weighted" if w_flag else "unweighted"
+                    label = f"{k_label} | LPA ({mode_str}, trials={int(lt)})"
                 elif obj:
                     label = f"{k_label} | {algo} ({obj}, res={val})"
                 else:
@@ -346,6 +422,7 @@ def run_hyperparameter_tuning(
 
             t_start = time.perf_counter()
             try:
+                set_igraph_seed(seed)
                 if algo == "Leiden":
                     partition = g_ig.community_leiden(
                         objective_function=obj,
@@ -363,6 +440,22 @@ def run_hyperparameter_tuning(
                     cov, cond = evaluate_community(partition, g_ig)
                     row_algo = "Infomap"
                     row_param = f"trials={int(val)}"
+                elif algo == "LPA":
+                    w_flag, lt = val
+                    partition = run_lpa_partition(
+                        g_ig_undirected,
+                        use_weights=w_flag,
+                        trials=lt,
+                        seed=seed,
+                    )
+                    mod = g_ig_undirected.modularity(
+                        partition.membership,
+                        weights="weight" if w_flag else None,
+                    )
+                    cov, cond = evaluate_community(partition, g_ig_undirected)
+                    row_algo = "LPA"
+                    mode_str = "weighted" if w_flag else "unweighted"
+                    row_param = f"mode={mode_str}, trials={int(lt)}"
                 elif algo == "LDA":
                     lk, la, lb = val
                     partition = run_lda_partition(
@@ -371,6 +464,7 @@ def run_hyperparameter_tuning(
                         alpha=la,
                         beta=lb,
                         max_iter=lda_max_iter,
+                        random_state=seed,
                     )
                     mod = g_ig_undirected.modularity(partition.membership, weights="weight")
                     cov, cond = evaluate_community(partition, g_ig_undirected)

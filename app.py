@@ -550,7 +550,7 @@ with tab_comm:
     else:
         selected_algos = st.multiselect(
             "Algorithms to Compare",
-            options=["Leiden", "Infomap", "Louvain", "LDA"],
+            options=["Leiden", "Infomap", "Louvain", "LPA", "LDA"],
             default=["Leiden", "Infomap", "Louvain"],
         )
 
@@ -559,6 +559,12 @@ with tab_comm:
         leiden_res = c2.number_input("Leiden Resolution", min_value=0.01, max_value=10.0, value=1.00, step=0.05, format="%.2f")
         infomap_trials = c3.number_input("Infomap Trials", min_value=1, max_value=100, value=10, step=1)
         louvain_res = c4.number_input("Louvain Resolution", min_value=0.01, max_value=10.0, value=1.00, step=0.05, format="%.2f")
+
+        lpa_weighted_single, lpa_trials_single = True, 5
+        if "LPA" in selected_algos:
+            lp1, lp2 = st.columns(2)
+            lpa_trials_single = lp1.number_input("LPA Trials (best modularity)", min_value=1, max_value=50, value=5, step=1, key="lpa_trials_single")
+            lpa_weighted_single = lp2.checkbox("LPA Use Edge Weights", value=True, key="lpa_weighted_single")
 
         lda_k_single, lda_a_single, lda_b_single, lda_iter_single = 10, 0.1, 0.1, 15
         if "LDA" in selected_algos:
@@ -580,6 +586,8 @@ with tab_comm:
                         leiden_resolution=leiden_res,
                         infomap_trials=infomap_trials,
                         louvain_resolution=louvain_res,
+                        lpa_weighted=lpa_weighted_single,
+                        lpa_trials=int(lpa_trials_single),
                         lda_n_components=int(lda_k_single),
                         lda_alpha=float(lda_a_single),
                         lda_beta=float(lda_b_single),
@@ -614,7 +622,7 @@ with tab_comm:
                 st.plotly_chart(fig_dist, use_container_width=True)
 
         st.divider()
-        with st.expander("Hyperparameter Tuning Grid (K-Core + Resolution + LDA)", expanded=False):
+        with st.expander("Hyperparameter Tuning Grid (K-Core + Resolution + LPA + LDA)", expanded=False):
             st.caption("Enter custom comma-separated numbers. Use `0` in **K-Core Thresholds** for the full (unfiltered) graph.")
             t1, t2 = st.columns(2)
             tune_leiden_obj = t1.multiselect("Leiden Objectives", ["modularity", "CPM"], default=["modularity", "CPM"])
@@ -639,6 +647,27 @@ with tab_comm:
                 value="10, 20",
                 help="Comma-separated integers, e.g., 10, 20, 50.",
             )
+
+            include_lpa_tune = st.checkbox(
+                "Include LPA (Label Propagation Algorithm) in Tuning Grid",
+                value=True,
+                help="Fast near-linear time community detection. Runs multiple seeded trials and keeps the highest-modularity partition.",
+            )
+            tune_lpa_trials_raw, tune_lpa_weighted = "5, 10", True
+            if include_lpa_tune:
+                lpa1, lpa2 = st.columns(2)
+                tune_lpa_trials_raw = lpa1.text_input(
+                    "LPA Trials",
+                    value="5, 10",
+                    help="Comma-separated integers (each trial picks the best modularity across seeded runs).",
+                    key="tune_lpa_trials_raw",
+                )
+                tune_lpa_weighted = lpa2.checkbox(
+                    "LPA Use Edge Weights",
+                    value=True,
+                    help="Weight label voting by retweet edge weight.",
+                    key="tune_lpa_weighted",
+                )
 
             include_lda_tune = st.checkbox(
                 "Include Link-Based LDA (single baseline run per K-Core)",
@@ -691,6 +720,7 @@ with tab_comm:
                     tune_leiden_res = parse_number_list(tune_leiden_res_raw, cast=float)
                     tune_louv_res = parse_number_list(tune_louv_res_raw, cast=float)
                     tune_info_trials = parse_number_list(tune_info_trials_raw, cast=int)
+                    tune_lpa_trials = parse_number_list(tune_lpa_trials_raw, cast=int) if include_lpa_tune else []
                     tune_lda_k = parse_number_list(tune_lda_k_raw, cast=int) if include_lda_tune else []
                     tune_lda_a = parse_number_list(tune_lda_a_raw, cast=float) if include_lda_tune else []
                     tune_lda_b = parse_number_list(tune_lda_b_raw, cast=float) if include_lda_tune else []
@@ -705,6 +735,8 @@ with tab_comm:
                             infomap_trials=tune_info_trials,
                             louvain_resolutions=tune_louv_res,
                             k_core_values=tune_kcore_vals,
+                            lpa_trials=tune_lpa_trials,
+                            lpa_weighted=tune_lpa_weighted,
                             lda_k_values=tune_lda_k,
                             lda_alphas=tune_lda_a,
                             lda_betas=tune_lda_b,
@@ -779,16 +811,19 @@ with tab_comm:
                         ):
                             try:
                                 parsed = parse_trial_params(r_kcore, r_algo, r_param)
-                                G, _ = _get_or_build_graph(df, col_map, True, 1, True)
+                                rm_loops = parsed["k_core_val"] > 0
+                                G, _ = _get_or_build_graph(df, col_map, True, 1, rm_loops)
                                 graph_res = run_with_progress(
                                     f"Rendering trial #{selected_idx + 1} ({r_kcore}, {r_algo}, {r_param})",
                                     lambda cb: render_sna_graph(
                                         G,
                                         k_core_val=parsed["k_core_val"],
-                                        remove_self_loops=True,
+                                        remove_self_loops=rm_loops,
                                         community_algo=parsed["community_algo"],
                                         resolution=parsed["resolution"],
                                         infomap_trials=parsed["infomap_trials"],
+                                        lpa_trials=parsed["lpa_trials"],
+                                        lpa_weighted=parsed["lpa_weighted"],
                                         lda_n_components=parsed["lda_n_components"],
                                         lda_alpha=parsed["lda_alpha"],
                                         lda_beta=parsed["lda_beta"],
@@ -858,9 +893,15 @@ with tab_graph:
 
         v1, v2, v3, v4 = st.columns(4)
         k_core_val = v1.slider("K-Core Threshold (k)", 0, 25, 2 if meta["rows"] < 2000 else 10, help="0 = Full unfiltered graph")
-        vis_algo = v2.selectbox("Community Coloring", ["Louvain", "Leiden", "Infomap", "LDA"])
+        vis_algo = v2.selectbox("Community Coloring", ["Louvain", "Leiden", "Infomap", "LPA", "LDA"])
         top_k_comm = v3.slider("Highlighted Top Communities", 3, 15, 10)
         vis_bg = v4.selectbox("Canvas Theme", ["Light (#FFFFFF)", "Dark (#000000)"])
+
+        vis_lpa_trials, vis_lpa_weighted = 5, True
+        if vis_algo == "LPA":
+            vp1, vp2 = st.columns(2)
+            vis_lpa_trials = vp1.number_input("LPA Trials (best modularity)", min_value=1, max_value=50, value=5, step=1, key="vis_lpa_trials")
+            vis_lpa_weighted = vp2.checkbox("LPA Use Edge Weights", value=True, key="vis_lpa_weighted")
 
         vis_lda_k, vis_lda_a, vis_lda_b = 10, 0.1, 0.1
         if vis_algo == "LDA":
@@ -914,6 +955,8 @@ with tab_graph:
                         k_core_val=int(k_core_val),
                         remove_self_loops=True,
                         community_algo=vis_algo,
+                        lpa_trials=int(vis_lpa_trials),
+                        lpa_weighted=vis_lpa_weighted,
                         lda_n_components=int(vis_lda_k),
                         lda_alpha=float(vis_lda_a),
                         lda_beta=float(vis_lda_b),
@@ -954,11 +997,14 @@ with tab_graph:
             gres = st.session_state["graph_res"]
             if st.session_state.get("last_rendered_trial"):
                 st.info(f"**Active Graph:** {st.session_state['last_rendered_trial']}")
+            total_comms = gres.get("total_communities", len(gres["legend_df"]))
             st.caption(
                 f"Nodes: **{gres['kcore_nodes']:,}** | "
                 f"Edges: **{gres['kcore_edges']:,}** | "
+                f"Communities: **{total_comms:,}** | "
                 f"Layout: **{gres['layout_used']}**"
             )
+            export_stem = gres.get("export_stem", "sna_graph")
             col_g, col_leg = st.columns([3, 1])
             with col_g:
                 st.image(gres["image_bytes"], use_container_width=True)
@@ -966,13 +1012,13 @@ with tab_graph:
                 d_png.download_button(
                     "Download Graph PNG",
                     data=gres["image_bytes"],
-                    file_name="sna_graph.png",
+                    file_name=f"sna_graph_{export_stem}.png",
                     mime="image/png",
                 )
                 d_gexf.download_button(
                     "Download K-Core GEXF",
                     data=graph_to_gexf_bytes(gres["kcore_graph"]),
-                    file_name="sna_kcore.gexf",
+                    file_name=f"sna_kcore_{export_stem}.gexf",
                     mime="application/xml",
                 )
             with col_leg:
@@ -985,16 +1031,26 @@ with tab_graph:
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+                if total_comms > len(gres["legend_df"]) and "Other" not in gres["legend_df"]["Community"].values:
+                    st.caption(f"Showing top {len(gres['legend_df'])} of {total_comms} communities.")
+                elif "Other" in gres["legend_df"]["Community"].values:
+                    st.caption(f"Top {len(gres['legend_df']) - 1} shown; remaining grouped into **Other** (total: {total_comms}).")
 
                 comm_top_nodes = gres.get("community_top_nodes", {})
                 if comm_top_nodes:
                     st.write("")
+                    run_info = st.session_state.get("last_rendered_trial", export_stem)
                     if st.button(
                         "View Top 10 Nodes per Community",
                         use_container_width=True,
                         key="btn_open_comm_top10_modal",
                     ):
-                        show_community_top_nodes_modal(gres["legend_df"], comm_top_nodes)
+                        show_community_top_nodes_modal(
+                            gres["legend_df"],
+                            comm_top_nodes,
+                            export_stem=export_stem,
+                            run_info=run_info,
+                        )
 
 
 # ==============================================================================
