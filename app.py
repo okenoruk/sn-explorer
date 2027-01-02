@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 from datetime import datetime, timedelta
@@ -35,6 +36,7 @@ from src.network_engine import (
     build_retweet_graph,
     compute_network_overview,
     graph_to_gexf_bytes,
+    iter_network_overview_steps,
 )
 from src.reproducibility import (
     build_experiment_bundle,
@@ -53,6 +55,8 @@ from src.ui_components import (
     render_kpi_grid,
     run_with_progress,
     show_community_top_nodes_modal,
+    show_dataset_config_modal,
+    show_drive_dataset_modal,
     show_google_auth_modal,
     show_load_tuning_modal,
 )
@@ -115,7 +119,76 @@ def _get_storage_manager() -> StorageManager:
     return StorageManager(
         creds=st.session_state.get("gdrive_creds"),
         drive_folder_name=st.session_state.get("gdrive_folder", DEFAULT_DRIVE_FOLDER_NAME),
+        dataset_id=st.session_state.get("dataset_id", "1"),
+        fallback_id="1",
     )
+
+
+def _compute_file_hash(file_bytes: bytes) -> str:
+    """Return a short deterministic SHA-256 hash prefix for dataset storage folder isolation."""
+    return hashlib.sha256(file_bytes).hexdigest()[:16]
+
+
+def _load_uploaded_bytes(
+    file_bytes: bytes,
+    filename: str,
+    dedup_enabled: bool = True,
+    selected_member: str | None = None,
+    open_modal: bool = True,
+) -> None:
+    """Parse raw CSV/ZIP bytes into session state, set hash-based storage ID, and trigger config modal."""
+    members = list_csv_in_zip(file_bytes) if filename.lower().endswith(".zip") else []
+    chosen_member = selected_member if selected_member in members else (members[0] if members else None)
+
+    df_loaded, meta_loaded = run_with_progress(
+        "Loading dataset",
+        lambda cb: load_dataset(
+            file_bytes,
+            filename,
+            selected_csv_in_zip=chosen_member,
+            deduplicate=dedup_enabled,
+            progress_callback=cb,
+        ),
+    )
+    dataset_hash = _compute_file_hash(file_bytes)
+    st.session_state["df"] = df_loaded
+    st.session_state["meta"] = meta_loaded
+    st.session_state["dataset_id"] = dataset_hash
+    st.session_state["raw_file_bytes"] = file_bytes
+    st.session_state["raw_file_name"] = filename
+    st.session_state["zip_members"] = members
+    st.session_state["selected_zip_member"] = chosen_member
+    st.session_state["dedup_enabled"] = dedup_enabled
+    st.session_state["loaded_file_sig"] = (dataset_hash, filename, chosen_member, dedup_enabled)
+    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
+    st.session_state["graph_cache_key"] = None
+    # Reset stale outputs from previous dataset
+    for stale_key in ("wc_res", "overview_res", "comm_comp_df", "comm_dist_map", "df_tune", "graph_res", "last_rendered_trial"):
+        st.session_state.pop(stale_key, None)
+    if open_modal:
+        st.session_state["open_dataset_cfg_modal"] = True
+
+
+def _apply_dataset_config(new_dedup: bool, new_map: dict, chosen_member: str | None) -> None:
+    """Apply deduplication, ZIP member, and column mapping changes from the Dataset Configuration modal."""
+    prev_dedup = st.session_state.get("dedup_enabled", True)
+    prev_member = st.session_state.get("selected_zip_member")
+    raw_bytes = st.session_state.get("raw_file_bytes")
+    raw_name = st.session_state.get("raw_file_name")
+
+    if raw_bytes is not None and raw_name and (new_dedup != prev_dedup or chosen_member != prev_member):
+        _load_uploaded_bytes(
+            raw_bytes,
+            raw_name,
+            dedup_enabled=new_dedup,
+            selected_member=chosen_member,
+            open_modal=False,
+        )
+    st.session_state["dedup_enabled"] = new_dedup
+    st.session_state["selected_zip_member"] = chosen_member
+    st.session_state["col_map"] = new_map
+    st.session_state["graph_cache_key"] = None
+    st.toast("Dataset settings updated.")
 
 
 def _get_or_build_graph(df: pd.DataFrame, col_map: dict, directed: bool, min_weight: int, remove_loops: bool):
@@ -148,7 +221,7 @@ def _get_or_build_graph(df: pd.DataFrame, col_map: dict, directed: bool, min_wei
 
 
 # ==============================================================================
-# SIDEBAR: BRANDING, GOOGLE DRIVE AUTH, DATASET UPLOAD & COLUMN MAPPING
+# SIDEBAR: BRANDING, GOOGLE DRIVE AUTH & CLEAN DATASET UPLOAD
 # ==============================================================================
 with st.sidebar:
     st.markdown(f"## {APP_ICON} {APP_NAME}")
@@ -167,98 +240,73 @@ with st.sidebar:
             show_google_auth_modal()
 
     st.divider()
-    st.subheader("1. Dataset Input")
+    st.subheader("Dataset")
 
-    source_options = ["Upload CSV / ZIP"]
+    uploaded = st.file_uploader(
+        "Upload dataset (.csv or .zip)",
+        type=["csv", "zip"],
+        help="After uploading, a configuration modal will open for duplicate removal and column mapping.",
+    )
+    if uploaded is not None:
+        file_bytes = uploaded.getvalue()
+        file_hash = _compute_file_hash(file_bytes)
+        if st.session_state.get("dataset_id") != file_hash:
+            try:
+                _load_uploaded_bytes(
+                    file_bytes,
+                    uploaded.name,
+                    dedup_enabled=True,
+                    open_modal=True,
+                )
+            except Exception as exc:
+                st.error(f"Failed to load dataset: {exc}")
+
     if storage.is_drive_connected:
-        source_options.append("Load from Google Drive")
-
-    data_source = st.radio("Source", source_options, label_visibility="collapsed")
-    dedup_enabled = st.checkbox("Remove duplicate rows", value=True, help="Deduplicates by tweet ID + retweeter when available.")
-
-    if data_source == "Upload CSV / ZIP":
-        uploaded = st.file_uploader(
-            "Upload dataset (.csv or .zip)",
-            type=["csv", "zip"],
-            help="Supports raw CSV or ZIP archives containing a CSV file.",
-        )
-        if uploaded is not None:
-            file_bytes = uploaded.getvalue()
-            selected_member = None
-            if uploaded.name.lower().endswith(".zip"):
-                members = list_csv_in_zip(file_bytes)
-                if len(members) > 1:
-                    selected_member = st.selectbox("Select CSV inside ZIP", members)
-                elif len(members) == 1:
-                    selected_member = members[0]
-
-            file_sig = (uploaded.name, len(file_bytes), selected_member, dedup_enabled)
-            if st.session_state.get("loaded_file_sig") != file_sig:
-                try:
-                    df_loaded, meta_loaded = run_with_progress(
-                        "Loading dataset",
-                        lambda cb: load_dataset(
-                            file_bytes,
-                            uploaded.name,
-                            selected_csv_in_zip=selected_member,
-                            deduplicate=dedup_enabled,
-                            progress_callback=cb,
-                        ),
-                    )
-                    st.session_state["df"] = df_loaded
-                    st.session_state["meta"] = meta_loaded
-                    st.session_state["loaded_file_sig"] = file_sig
-                    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
-                    st.session_state["graph_cache_key"] = None
-                except Exception as exc:
-                    st.error(f"Failed to load dataset: {exc}")
-    else:
-        drive_files = storage.list_drive_datasets()
-        if not drive_files:
-            st.info("No CSV or ZIP files found in your Google Drive.")
-        else:
-            file_labels = {f"{f['name']}": f for f in drive_files}
-            chosen_name = st.selectbox("Select file from Google Drive", list(file_labels.keys()))
-            if st.button("Load Selected Drive File", use_container_width=True):
-                chosen_file = file_labels[chosen_name]
+        if st.button("Load from Google Drive", use_container_width=True, key="btn_open_drive_modal"):
+            def _handle_drive_pick(chosen_file: dict) -> None:
                 try:
                     raw_bytes = run_with_progress(
-                        f"Downloading {chosen_name}",
+                        f"Downloading {chosen_file['name']}",
                         lambda cb: (cb(0.3, "Downloading from Google Drive..."), storage.download_drive_file(chosen_file["id"]))[1],
                     )
-                    df_loaded, meta_loaded = run_with_progress(
-                        "Parsing dataset",
-                        lambda cb: load_dataset(raw_bytes, chosen_name, deduplicate=dedup_enabled, progress_callback=cb),
+                    _load_uploaded_bytes(
+                        raw_bytes,
+                        chosen_file["name"],
+                        dedup_enabled=True,
+                        open_modal=True,
                     )
-                    st.session_state["df"] = df_loaded
-                    st.session_state["meta"] = meta_loaded
-                    st.session_state["loaded_file_sig"] = (chosen_name, len(raw_bytes), None, dedup_enabled)
-                    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
-                    st.session_state["graph_cache_key"] = None
                 except Exception as exc:
                     st.error(f"Failed to load from Drive: {exc}")
 
-    # Column Mapping Expander
+            show_drive_dataset_modal(storage, _handle_drive_pick)
+
     if "df" in st.session_state:
-        st.divider()
-        with st.expander("2. Column Mapping", expanded=False):
-            cols = st.session_state["meta"]["column_names"]
-            none_opt = ["(None)"] + cols
-            cur_map = st.session_state.get("col_map", guess_column_mapping(cols))
+        active_meta = st.session_state["meta"]
+        active_id = st.session_state.get("dataset_id", "1")
+        st.caption(f"Loaded: **`{active_meta['filename']}`**\n\nStorage: `storage/{active_id}/`")
+        if st.button("Configure Dataset", use_container_width=True, key="btn_open_dataset_cfg"):
+            show_dataset_config_modal(
+                meta=active_meta,
+                col_map=st.session_state.get("col_map", guess_column_mapping(active_meta["column_names"])),
+                dedup_enabled=st.session_state.get("dedup_enabled", True),
+                dataset_id=active_id,
+                zip_members=st.session_state.get("zip_members"),
+                selected_zip_member=st.session_state.get("selected_zip_member"),
+                on_apply=_apply_dataset_config,
+            )
 
-            def _idx(col_name: str | None) -> int:
-                return none_opt.index(col_name) if col_name in cols else 0
-
-            cur_map["text"] = st.selectbox("Text Column (WordCloud)", none_opt, index=_idx(cur_map.get("text")))
-            cur_map["source"] = st.selectbox("Source / Retweeter", none_opt, index=_idx(cur_map.get("source")))
-            cur_map["target"] = st.selectbox("Target / Author", none_opt, index=_idx(cur_map.get("target")))
-            cur_map["created_at"] = st.selectbox("Timestamp Column", none_opt, index=_idx(cur_map.get("created_at")))
-            cur_map["source_followers"] = st.selectbox("Source Followers", none_opt, index=_idx(cur_map.get("source_followers")))
-            cur_map["target_followers"] = st.selectbox("Target Followers", none_opt, index=_idx(cur_map.get("target_followers")))
-
-            st.session_state["col_map"] = {
-                k: (None if v == "(None)" else v) for k, v in cur_map.items()
-            }
+# Auto-open Dataset Configuration modal once right after uploading a new file
+if st.session_state.pop("open_dataset_cfg_modal", False) and "df" in st.session_state:
+    active_meta = st.session_state["meta"]
+    show_dataset_config_modal(
+        meta=active_meta,
+        col_map=st.session_state.get("col_map", guess_column_mapping(active_meta["column_names"])),
+        dedup_enabled=st.session_state.get("dedup_enabled", True),
+        dataset_id=st.session_state.get("dataset_id", "1"),
+        zip_members=st.session_state.get("zip_members"),
+        selected_zip_member=st.session_state.get("selected_zip_member"),
+        on_apply=_apply_dataset_config,
+    )
 
 
 # ==============================================================================
@@ -283,6 +331,8 @@ if "df" not in st.session_state:
         demo_df, demo_meta = _create_demo_dataset()
         st.session_state["df"] = demo_df
         st.session_state["meta"] = demo_meta
+        st.session_state["dataset_id"] = "1"
+        st.session_state["dedup_enabled"] = True
         st.session_state["col_map"] = guess_column_mapping(demo_meta["column_names"])
         st.session_state["graph_cache_key"] = None
         st.rerun()
@@ -333,7 +383,7 @@ tab_wc, tab_overview, tab_comm, tab_graph, tab_research = st.tabs(
 with tab_wc:
     st.subheader("Keyword Extraction & WordCloud")
     if not col_map.get("text"):
-        st.warning("Please select a **Text Column** under *Column Mapping* in the sidebar.")
+        st.warning("Please select a **Text Column** via **Configure Dataset** in the sidebar.")
     else:
         c1, c2, c3, c4 = st.columns(4)
         wc_lang = c1.selectbox("Language", ["id", "en", "ms"], index=0)
@@ -428,12 +478,12 @@ with tab_wc:
 
 
 # ==============================================================================
-# TAB 2: NETWORK OVERVIEW & CENTRALITY
+# TAB 2: NETWORK OVERVIEW & CENTRALITY (INCREMENTAL / RESUMABLE)
 # ==============================================================================
 with tab_overview:
     st.subheader("Network Overview & Centrality Analysis")
     if not col_map.get("source") or not col_map.get("target"):
-        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+        st.warning("Please select **Source** and **Target** columns via **Configure Dataset** in the sidebar.")
     else:
         g1, g2, g3, g4 = st.columns(4)
         net_directed = g1.checkbox("Directed Graph", value=True)
@@ -446,78 +496,145 @@ with tab_overview:
             bet_k = p1.slider("Betweenness Sample (k)", 0, 1000, 500, 50, help="0 skips betweenness for speed.")
             eig_iter = p2.number_input("Eigenvector Max Iter", 500, 20000, 5000, 500)
             calc_close = p3.checkbox("Compute Closeness Centrality", value=False, help="Can be slow on very large graphs.")
-            use_cache = p4.checkbox("Load from Drive/Local Cache if available", value=False)
+            use_cache = p4.checkbox(
+                "Resume / Load from Cache",
+                value=True,
+                help="Loads already-completed steps from storage/<hash>/ (or fallback storage/1/) so interrupted runs don't restart from scratch.",
+            )
 
-        if st.button("Compute Network Overview", type="primary", key="btn_overview"):
+        run_ov_col, load_ov_col = st.columns([2, 1])
+        run_ov_clicked = run_ov_col.button("Compute Network Overview", type="primary", use_container_width=True, key="btn_overview")
+        load_ov_clicked = load_ov_col.button("Load Cached Overview", use_container_width=True, key="btn_load_overview")
+
+        # Live placeholders so each result renders immediately as it finishes
+        live_progress = st.empty()
+        live_summary = st.empty()
+        live_actors = st.empty()
+        live_subtables = st.empty()
+        live_closeness = st.empty()
+
+        def _render_overview_snapshot(ov_snap: dict) -> None:
+            if ov_snap.get("summary"):
+                with live_summary.container():
+                    summary_items = list(ov_snap["summary"].items())
+                    render_kpi_grid(summary_items, columns=4)
+            if ov_snap.get("top_actors") is not None and not ov_snap["top_actors"].empty:
+                with live_actors.container():
+                    st.markdown("### Top Actors")
+                    st.dataframe(ov_snap["top_actors"], use_container_width=True)
+            has_out = ov_snap.get("top_outdegree") is not None and not ov_snap["top_outdegree"].empty
+            has_eig = ov_snap.get("top_eigenvector") is not None and not ov_snap["top_eigenvector"].empty
+            if has_out or has_eig:
+                with live_subtables.container():
+                    sub_cols = st.columns(2)
+                    if has_out:
+                        with sub_cols[0]:
+                            st.markdown("#### Top Out-Degree (Most Active Retweeters)")
+                            st.dataframe(ov_snap["top_outdegree"], use_container_width=True)
+                    if has_eig:
+                        with sub_cols[1]:
+                            st.markdown("#### Top Eigenvector (Most Influential)")
+                            st.dataframe(ov_snap["top_eigenvector"], use_container_width=True)
+            if ov_snap.get("top_closeness") is not None and not ov_snap["top_closeness"].empty:
+                with live_closeness.container():
+                    st.markdown("#### Top Closeness Centrality")
+                    st.dataframe(ov_snap["top_closeness"], use_container_width=True)
+
+        def _load_cached_overview() -> dict:
+            raw_sum = storage.load_bytes("network_summary.json")
+            raw_act = storage.load_bytes("top10_node_metrics.csv")
+            raw_out = storage.load_bytes("top_outdegree.csv")
+            raw_eig = storage.load_bytes("top_eigenvector.csv")
+            raw_cls = storage.load_bytes("top_closeness.csv")
+            return {
+                "summary": json.loads(raw_sum.decode("utf-8")) if raw_sum else {},
+                "top_actors": pd.read_csv(pd.io.common.BytesIO(raw_act)) if raw_act else None,
+                "top_outdegree": pd.read_csv(pd.io.common.BytesIO(raw_out)) if raw_out else None,
+                "top_eigenvector": pd.read_csv(pd.io.common.BytesIO(raw_eig)) if raw_eig else None,
+                "top_closeness": pd.read_csv(pd.io.common.BytesIO(raw_cls)) if raw_cls else None,
+            }
+
+        if load_ov_clicked:
+            cached_ov = _load_cached_overview()
+            if cached_ov["summary"] or cached_ov["top_actors"] is not None:
+                st.session_state["overview_res"] = cached_ov
+                st.toast("Loaded Network Overview from storage!")
+            else:
+                st.warning("No cached Network Overview found in storage.")
+
+        if run_ov_clicked:
             try:
-                cached_summary = storage.load_bytes("network_summary.json") if use_cache else None
-                cached_actors = storage.load_bytes("top10_node_metrics.csv") if use_cache else None
+                existing = _load_cached_overview() if use_cache else {}
+                G, _edges_df = _get_or_build_graph(df, col_map, net_directed, int(net_min_weight), net_remove_loops)
 
-                G, edges_df = _get_or_build_graph(df, col_map, net_directed, int(net_min_weight), net_remove_loops)
+                pbar = live_progress.progress(0, text="Starting incremental Network Overview...")
+                latest_snap = existing or {}
 
-                if cached_summary and cached_actors:
-                    st.info("Loaded Network Overview from cached storage.")
-                    st.session_state["overview_res"] = {
-                        "summary": json.loads(cached_summary.decode("utf-8")),
-                        "top_actors": pd.read_csv(pd.io.common.BytesIO(cached_actors)),
-                        "top_outdegree": None,
-                        "top_eigenvector": None,
-                        "top_closeness": None,
-                    }
-                else:
-                    overview_res = run_with_progress(
-                        "Computing Network Overview",
-                        lambda cb: compute_network_overview(
-                            G,
-                            betweenness_k=int(bet_k),
-                            eigenvector_max_iter=int(eig_iter),
-                            compute_closeness=calc_close,
-                            top_n=int(net_top_n),
-                            progress_callback=cb,
-                        ),
-                    )
-                    st.session_state["overview_res"] = overview_res
-                    storage.save_bytes(
-                        "network_summary.json",
-                        json.dumps(overview_res["summary"], indent=4).encode("utf-8"),
-                        "application/json",
-                    )
-                    storage.save_bytes(
-                        "top10_node_metrics.csv",
-                        overview_res["top_actors"].to_csv(index=False).encode("utf-8"),
-                        "text/csv",
-                    )
-                    storage.save_bytes(
-                        "retweet_network.gexf",
-                        graph_to_gexf_bytes(G),
-                        "application/xml",
-                    )
-                    st.toast("Network Overview saved to storage!")
+                for step_name, pct, msg, snap in iter_network_overview_steps(
+                    G,
+                    betweenness_k=int(bet_k),
+                    eigenvector_max_iter=int(eig_iter),
+                    compute_closeness=calc_close,
+                    top_n=int(net_top_n),
+                    existing_summary=existing.get("summary"),
+                    existing_actors=existing.get("top_actors"),
+                    existing_outdegree=existing.get("top_outdegree"),
+                    existing_eigenvector=existing.get("top_eigenvector"),
+                    existing_closeness=existing.get("top_closeness"),
+                ):
+                    latest_snap = snap
+                    st.session_state["overview_res"] = snap
+                    pbar.progress(max(0.0, min(1.0, float(pct))), text=msg)
+                    # Render immediately so completed results stay visible step-by-step
+                    _render_overview_snapshot(snap)
+
+                    # Persist each completed step immediately so disconnects don't lose work
+                    if snap.get("summary") and step_name in ("basic", "clustering", "components", "louvain"):
+                        storage.save_bytes(
+                            "network_summary.json",
+                            json.dumps(snap["summary"], indent=4).encode("utf-8"),
+                            "application/json",
+                        )
+                    if snap.get("top_actors") is not None and step_name in ("degree", "betweenness", "eigenvector"):
+                        storage.save_bytes(
+                            "top10_node_metrics.csv",
+                            snap["top_actors"].to_csv(index=False).encode("utf-8"),
+                            "text/csv",
+                        )
+                    if snap.get("top_outdegree") is not None and step_name == "degree":
+                        storage.save_bytes(
+                            "top_outdegree.csv",
+                            snap["top_outdegree"].to_csv(index=False).encode("utf-8"),
+                            "text/csv",
+                        )
+                    if snap.get("top_eigenvector") is not None and step_name == "eigenvector":
+                        storage.save_bytes(
+                            "top_eigenvector.csv",
+                            snap["top_eigenvector"].to_csv(index=False).encode("utf-8"),
+                            "text/csv",
+                        )
+                    if snap.get("top_closeness") is not None and step_name == "closeness":
+                        storage.save_bytes(
+                            "top_closeness.csv",
+                            snap["top_closeness"].to_csv(index=False).encode("utf-8"),
+                            "text/csv",
+                        )
+
+                live_progress.empty()
+                storage.save_bytes(
+                    "retweet_network.gexf",
+                    graph_to_gexf_bytes(G),
+                    "application/xml",
+                )
+                st.toast(f"Network Overview saved to storage/{storage.dataset_id}/!")
             except Exception as exc:
-                st.error(f"Network Overview failed: {exc}")
+                live_progress.empty()
+                st.error(f"Network Overview interrupted: {exc}. Completed steps have been saved.")
+        elif "overview_res" in st.session_state:
+            _render_overview_snapshot(st.session_state["overview_res"])
 
         if "overview_res" in st.session_state:
             ov = st.session_state["overview_res"]
-            summary_items = list(ov["summary"].items())
-            render_kpi_grid(summary_items, columns=4)
-
-            st.markdown("### Top Actors")
-            st.dataframe(ov["top_actors"], use_container_width=True)
-
-            sub_cols = st.columns(2)
-            if ov.get("top_outdegree") is not None:
-                with sub_cols[0]:
-                    st.markdown("#### Top Out-Degree (Most Active Retweeters)")
-                    st.dataframe(ov["top_outdegree"], use_container_width=True)
-            if ov.get("top_eigenvector") is not None:
-                with sub_cols[1]:
-                    st.markdown("#### Top Eigenvector (Most Influential)")
-                    st.dataframe(ov["top_eigenvector"], use_container_width=True)
-
-            if ov.get("top_closeness") is not None:
-                st.markdown("#### Top Closeness Centrality")
-                st.dataframe(ov["top_closeness"], use_container_width=True)
-
             if "edges_df" in st.session_state and "graph_obj" in st.session_state:
                 d1, d2, d3 = st.columns(3)
                 d1.download_button(
@@ -546,7 +663,7 @@ with tab_overview:
 with tab_comm:
     st.subheader("Community Detection & Hyperparameter Tuning")
     if not col_map.get("source") or not col_map.get("target"):
-        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+        st.warning("Please select **Source** and **Target** columns via **Configure Dataset** in the sidebar.")
     else:
         selected_algos = st.multiselect(
             "Algorithms to Compare",
@@ -839,6 +956,7 @@ with tab_comm:
                                         color_edges_by_community=True,
                                         clip_outliers=True,
                                         use_layout_cache=True,
+                                        cache_dir=storage.active_local_dir,
                                         progress_callback=cb,
                                     ),
                                 )
@@ -886,7 +1004,7 @@ with tab_comm:
 with tab_graph:
     st.subheader("SNA Graph Visualization (K-Core + ForceAtlas2 + Datashader)")
     if not col_map.get("source") or not col_map.get("target"):
-        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+        st.warning("Please select **Source** and **Target** columns via **Configure Dataset** in the sidebar.")
     else:
         if not HAS_FA2:
             st.info("`fa2` / `fa2_modified` is not installed; NetworkX Spring Layout will be used as fallback.")
@@ -976,6 +1094,7 @@ with tab_graph:
                         color_edges_by_community=color_edges,
                         clip_outliers=clip_outliers,
                         use_layout_cache=use_layout_cache,
+                        cache_dir=storage.active_local_dir,
                         progress_callback=cb,
                     ),
                 )
@@ -1064,7 +1183,7 @@ with tab_research:
     # )
 
     if not col_map.get("source") or not col_map.get("target"):
-        st.warning("Please select **Source** and **Target** columns under *Column Mapping* in the sidebar.")
+        st.warning("Please select **Source** and **Target** columns via **Configure Dataset** in the sidebar.")
     else:
         # 1. Null-Model Significance Test
         with st.expander("1. Null-Model Significance Test (Degree-Preserving Rewiring)", expanded=True):
@@ -1192,7 +1311,7 @@ with tab_research:
         # 4. Indonesian NLP Ablation Study
         with st.expander("4. Indonesian NLP Preprocessing Ablation", expanded=False):
             if not col_map.get("text"):
-                st.warning("Please select a **Text Column** under *Column Mapping* in the sidebar.")
+                st.warning("Please select a **Text Column** via **Configure Dataset** in the sidebar.")
             else:
                 ab_max_rows = st.number_input("Max Unique Texts", min_value=50, max_value=10000, value=500, step=50, key="ab_max_rows")
                 if st.button("Run NLP Ablation", key="btn_ablation"):
@@ -1213,10 +1332,10 @@ with tab_research:
 
         # 5. One-Click Reproducibility Bundle
         st.divider()
-        st.markdown("### 5. One-Click Reproducibility Bundle")
-        st.write("Package dataset SHA-256 hash, environment metadata, all computed tables (CSV + LaTeX), figures (PNG), and a Markdown summary into a single ZIP archive.")
+        # st.markdown("### 5. One-Click Reproducibility Bundle")
+        # st.write("Package dataset SHA-256 hash, environment metadata, all computed tables (CSV + LaTeX), figures (PNG), and a Markdown summary into a single ZIP archive.")
 
-        if st.button("Build Experiment Bundle (ZIP)", type="primary", key="btn_bundle"):
+        if st.button("Build Experiment Bundle (ZIP)", type="primary", key="btn_bundle", help="Package dataset SHA-256 hash, environment metadata, all computed tables (CSV + LaTeX), figures (PNG), and a Markdown summary into a single ZIP archive."):
             try:
                 ds_hash = compute_dataset_hash(df)
                 tables: dict[str, pd.DataFrame] = {}

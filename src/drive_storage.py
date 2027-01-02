@@ -59,20 +59,41 @@ def load_local_client_secrets() -> Optional[dict]:
 
 
 class StorageManager:
-    """Manages reading/writing artifacts and datasets to Google Drive with local fallback."""
+    """Manages reading/writing artifacts and datasets to Google Drive with local fallback.
+
+    Outputs are scoped under a dataset-specific subfolder (`dataset_id`, typically the
+    uploaded CSV's SHA-256 prefix) so results from different datasets never overwrite
+    each other. Reads fall back to `fallback_id` (default `'1'`) when a file does not
+    yet exist in the dataset's own folder.
+    """
 
     def __init__(
         self,
         creds=None,
         drive_folder_name: str = DEFAULT_DRIVE_FOLDER_NAME,
         local_dir: str = LOCAL_STORAGE_DIR,
+        dataset_id: str = "1",
+        fallback_id: Optional[str] = "1",
     ):
         self.creds = creds
         self.drive_folder_name = drive_folder_name
         self.local_dir = local_dir
-        os.makedirs(self.local_dir, exist_ok=True)
+        self.dataset_id = str(dataset_id).strip() or "1"
+        self.fallback_id = str(fallback_id).strip() if fallback_id else None
+        os.makedirs(self.active_local_dir, exist_ok=True)
         self._service = None
         self._folder_id: Optional[str] = None
+        self._subfolder_ids: dict[str, str] = {}
+
+    @property
+    def active_local_dir(self) -> str:
+        """Local directory path scoped to the active dataset subfolder."""
+        return os.path.join(self.local_dir, self.dataset_id)
+
+    def _fallback_local_dir(self) -> Optional[str]:
+        if self.fallback_id and self.fallback_id != self.dataset_id:
+            return os.path.join(self.local_dir, self.fallback_id)
+        return None
 
     @property
     def is_drive_connected(self) -> bool:
@@ -120,9 +141,41 @@ class StorageManager:
             self._folder_id = folder.get("id")
         return self._folder_id
 
+    def _ensure_drive_subfolder(self, subfolder_name: str, create: bool = True) -> Optional[str]:
+        service = self._get_service()
+        if not service:
+            return None
+        if subfolder_name in self._subfolder_ids:
+            return self._subfolder_ids[subfolder_name]
+
+        root_id = self._ensure_drive_folder()
+        if not root_id:
+            return None
+
+        query = (
+            f"name = '{subfolder_name}' and '{root_id}' in parents and "
+            "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+        )
+        files = service.files().list(q=query, spaces="drive", fields="files(id, name)").execute().get("files", [])
+        if files:
+            self._subfolder_ids[subfolder_name] = files[0]["id"]
+            return files[0]["id"]
+        if not create:
+            return None
+
+        metadata = {
+            "name": subfolder_name,
+            "parents": [root_id],
+            "mimeType": "application/vnd.google-apps.folder",
+        }
+        folder = service.files().create(body=metadata, fields="id").execute()
+        self._subfolder_ids[subfolder_name] = folder.get("id")
+        return self._subfolder_ids[subfolder_name]
+
     def save_bytes(self, filename: str, data: bytes, mime_type: str = "application/octet-stream") -> str:
-        """Save bytes locally first, then upload to Google Drive if connected (offline-safe)."""
-        local_path = os.path.join(self.local_dir, filename)
+        """Save bytes into the dataset subfolder locally first, then Google Drive if connected."""
+        os.makedirs(self.active_local_dir, exist_ok=True)
+        local_path = os.path.join(self.active_local_dir, filename)
         with open(local_path, "wb") as f:
             f.write(data)
 
@@ -131,7 +184,7 @@ class StorageManager:
             if not service:
                 return f"Saved locally: {local_path}"
 
-            folder_id = self._ensure_drive_folder()
+            folder_id = self._ensure_drive_subfolder(self.dataset_id, create=True)
             query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
             existing = service.files().list(q=query, spaces="drive", fields="files(id)").execute().get("files", [])
 
@@ -143,30 +196,52 @@ class StorageManager:
                 metadata = {"name": filename, "parents": [folder_id]}
                 service.files().create(body=metadata, media_body=media, fields="id").execute()
 
-            return f"Saved to Google Drive ({self.drive_folder_name}/{filename}) & local cache"
+            return f"Saved to Google Drive ({self.drive_folder_name}/{self.dataset_id}/{filename}) & local cache"
         except Exception as exc:
             return f"Saved locally ({local_path}); Drive upload skipped ({exc})"
 
-    def load_bytes(self, filename: str) -> Optional[bytes]:
-        """Load file bytes from Google Drive if connected, otherwise from local storage."""
+    def _load_drive_from_folder(self, folder_id: Optional[str], filename: str) -> Optional[bytes]:
+        if not folder_id:
+            return None
         service = self._get_service()
-        if service:
-            folder_id = self._ensure_drive_folder()
-            query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
-            files = service.files().list(q=query, spaces="drive", fields="files(id)").execute().get("files", [])
-            if files:
-                request = service.files().get_media(fileId=files[0]["id"])
-                buf = io.BytesIO()
-                downloader = MediaIoBaseDownload(buf, request)
-                done = False
-                while not done:
-                    _, done = downloader.next_chunk()
-                return buf.getvalue()
+        if not service:
+            return None
+        query = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
+        files = service.files().list(q=query, spaces="drive", fields="files(id)").execute().get("files", [])
+        if not files:
+            return None
+        request = service.files().get_media(fileId=files[0]["id"])
+        buf = io.BytesIO()
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return buf.getvalue()
 
-        local_path = os.path.join(self.local_dir, filename)
-        if os.path.exists(local_path):
-            with open(local_path, "rb") as f:
-                return f.read()
+    def load_bytes(self, filename: str, use_fallback: bool = True) -> Optional[bytes]:
+        """Load file bytes from the active dataset subfolder, falling back to `fallback_id` (`1`)."""
+        folder_ids_to_check = [self.dataset_id]
+        if use_fallback and self.fallback_id and self.fallback_id != self.dataset_id:
+            folder_ids_to_check.append(self.fallback_id)
+
+        # Try Google Drive first if connected
+        try:
+            service = self._get_service()
+            if service:
+                for fid_name in folder_ids_to_check:
+                    fid = self._ensure_drive_subfolder(fid_name, create=False)
+                    content = self._load_drive_from_folder(fid, filename)
+                    if content is not None:
+                        return content
+        except Exception:
+            pass
+
+        # Local active subfolder, then fallback subfolder (`storage/1`)
+        for fid_name in folder_ids_to_check:
+            local_path = os.path.join(self.local_dir, fid_name, filename)
+            if os.path.exists(local_path):
+                with open(local_path, "rb") as f:
+                    return f.read()
         return None
 
     def list_drive_datasets(self, max_results: int = 25) -> list[dict]:

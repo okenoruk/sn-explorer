@@ -114,10 +114,47 @@ def test_storage_manager_local(tmp_path):
     cfg = build_client_config_from_keys("test-id", "test-secret")
     assert cfg["installed"]["client_id"] == "test-id"
 
-    sm = StorageManager(creds=None, local_dir=str(tmp_path))
-    assert not sm.is_drive_connected
-    sm.save_bytes("hello.txt", b"world")
-    assert sm.load_bytes("hello.txt") == b"world"
+    # Legacy/default dataset folder '1'
+    sm_default = StorageManager(creds=None, local_dir=str(tmp_path), dataset_id="1", fallback_id="1")
+    assert not sm_default.is_drive_connected
+    sm_default.save_bytes("hello.txt", b"world")
+    assert sm_default.load_bytes("hello.txt") == b"world"
+
+    # New dataset hash subfolder falls back to '1' when empty, then overrides after saving
+    sm_hash = StorageManager(creds=None, local_dir=str(tmp_path), dataset_id="abc123def456", fallback_id="1")
+    assert sm_hash.load_bytes("hello.txt") == b"world"  # fallback from folder '1'
+    sm_hash.save_bytes("hello.txt", b"custom")
+    assert sm_hash.load_bytes("hello.txt") == b"custom"
+    assert sm_default.load_bytes("hello.txt") == b"world"  # folder '1' untouched
+
+
+def test_incremental_network_overview():
+    from src.network_engine import iter_network_overview_steps
+
+    df = _sample_df()
+    G, _ = build_retweet_graph(df)
+
+    steps = list(iter_network_overview_steps(G, betweenness_k=5, compute_closeness=False, top_n=5))
+    step_names = [s[0] for s in steps]
+    assert step_names[:4] == ["basic", "clustering", "components", "louvain"]
+    assert "degree" in step_names
+    assert "betweenness" in step_names
+    assert "eigenvector" in step_names
+    assert step_names[-1] == "done"
+
+    # Resume from partial summary (basic already computed)
+    partial_summary = steps[0][3]["summary"]
+    resumed_steps = list(
+        iter_network_overview_steps(
+            G,
+            betweenness_k=5,
+            compute_closeness=False,
+            top_n=5,
+            existing_summary=partial_summary,
+        )
+    )
+    assert "cached" in resumed_steps[0][2].lower()
+    assert resumed_steps[-1][3]["top_actors"] is not None
 
 
 def test_kcore_and_custom_resolution_tuning():

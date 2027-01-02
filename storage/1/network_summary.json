@@ -1,0 +1,17 @@
+{
+    "Jumlah Node": "132,995",
+    "Jumlah Edge": "287,292",
+    "Average Degree": "4.32",
+    "Network Density": "0.000016",
+    "Readable Density": "0.0016%",
+    "Average Clustering Coef": "0.0414",
+    "Connected Components": "43",
+    "Largest Connected Comp": "132,636",
+    "LCC Proportion": "0.9973",
+    "Average Path Length": "Graph not fully connected",
+    "Modularity (Louvain)": "0.4779",
+    "Coverage (Louvain)": "0.5539",
+    "Conductance (Louvain)": "0.1568",
+    "Detected Communities": "76",
+    "Cohesion Index": "0.3462"
+}

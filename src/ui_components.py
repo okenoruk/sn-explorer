@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Callable
+from typing import Callable, Optional
 
 import streamlit as st
 
@@ -323,3 +323,97 @@ def show_community_top_nodes_modal(
                 mime="text/csv",
                 key=f"modal_dl_{safe_comm}",
             )
+
+
+@st.dialog("Configure Dataset", width="large")
+def show_dataset_config_modal(
+    meta: dict,
+    col_map: dict,
+    dedup_enabled: bool,
+    dataset_id: str,
+    zip_members: Optional[list[str]] = None,
+    selected_zip_member: Optional[str] = None,
+    on_apply: Optional[Callable] = None,
+) -> None:
+    """Modal dialog for configuring deduplication, ZIP CSV member, and column mapping."""
+    st.caption(
+        f"File: **`{meta.get('filename', 'dataset')}`** · "
+        f"Active rows: **`{meta.get('rows', 0):,}`** · "
+        f"Storage folder: **`storage/{dataset_id}/`** (fallback: `storage/1/`)"
+    )
+
+    chosen_member = selected_zip_member
+    if zip_members and len(zip_members) > 1:
+        default_idx = zip_members.index(selected_zip_member) if selected_zip_member in zip_members else 0
+        chosen_member = st.selectbox(
+            "Select CSV inside ZIP",
+            options=zip_members,
+            index=default_idx,
+            key="modal_zip_member",
+        )
+
+    new_dedup = st.checkbox(
+        "Remove duplicate rows",
+        value=bool(dedup_enabled),
+        help="Deduplicates by tweet ID + retweeter when available.",
+        key="modal_dedup_checkbox",
+    )
+
+    st.divider()
+    st.markdown("#### Column Mapping")
+
+    cols = meta.get("column_names", [])
+    none_opt = ["(None)"] + cols
+
+    def _idx(col_name: Optional[str]) -> int:
+        return none_opt.index(col_name) if col_name in cols else 0
+
+    c1, c2 = st.columns(2)
+    m_text = c1.selectbox("Text Column (WordCloud)", none_opt, index=_idx(col_map.get("text")), key="modal_map_text")
+    m_created = c2.selectbox("Timestamp Column", none_opt, index=_idx(col_map.get("created_at")), key="modal_map_created")
+
+    c3, c4 = st.columns(2)
+    m_source = c3.selectbox("Source / Retweeter", none_opt, index=_idx(col_map.get("source")), key="modal_map_source")
+    m_target = c4.selectbox("Target / Author", none_opt, index=_idx(col_map.get("target")), key="modal_map_target")
+
+    c5, c6 = st.columns(2)
+    m_sfol = c5.selectbox("Source Followers", none_opt, index=_idx(col_map.get("source_followers")), key="modal_map_sfol")
+    m_tfol = c6.selectbox("Target Followers", none_opt, index=_idx(col_map.get("target_followers")), key="modal_map_tfol")
+
+    new_map = {
+        "text": None if m_text == "(None)" else m_text,
+        "created_at": None if m_created == "(None)" else m_created,
+        "source": None if m_source == "(None)" else m_source,
+        "target": None if m_target == "(None)" else m_target,
+        "source_followers": None if m_sfol == "(None)" else m_sfol,
+        "target_followers": None if m_tfol == "(None)" else m_tfol,
+        "tweet_id": col_map.get("tweet_id"),
+    }
+
+    b1, b2 = st.columns(2)
+    if b1.button("Apply Settings", type="primary", use_container_width=True, key="modal_apply_dataset_cfg"):
+        if on_apply:
+            on_apply(new_dedup, new_map, chosen_member)
+        st.rerun()
+    if b2.button("Close", use_container_width=True, key="modal_close_dataset_cfg"):
+        st.rerun()
+
+
+@st.dialog("Load Dataset from Google Drive")
+def show_drive_dataset_modal(storage: StorageManager, on_select: Callable) -> None:
+    """Modal dialog for picking a CSV/ZIP dataset from Google Drive."""
+    drive_files = storage.list_drive_datasets()
+    if not drive_files:
+        st.info("No CSV or ZIP files found in your Google Drive.")
+        if st.button("Close", use_container_width=True, key="modal_close_drive_empty"):
+            st.rerun()
+        return
+
+    file_labels = {f"{f['name']}": f for f in drive_files}
+    chosen_name = st.selectbox("Select file from Google Drive", list(file_labels.keys()), key="modal_drive_file_pick")
+    b1, b2 = st.columns(2)
+    if b1.button("Load Selected File", type="primary", use_container_width=True, key="modal_load_drive_file"):
+        on_select(file_labels[chosen_name])
+        st.rerun()
+    if b2.button("Cancel", use_container_width=True, key="modal_cancel_drive_file"):
+        st.rerun()
