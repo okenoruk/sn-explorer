@@ -333,9 +333,11 @@ def show_dataset_config_modal(
     dataset_id: str,
     zip_members: Optional[list[str]] = None,
     selected_zip_member: Optional[str] = None,
+    date_bounds: Optional[tuple] = None,
+    current_date_range: Optional[tuple] = None,
     on_apply: Optional[Callable] = None,
 ) -> None:
-    """Modal dialog for configuring deduplication, ZIP CSV member, and column mapping."""
+    """Modal dialog for configuring deduplication, ZIP CSV member, date range, and column mapping."""
     st.caption(
         f"File: **`{meta.get('filename', 'dataset')}`** · "
         f"Active rows: **`{meta.get('rows', 0):,}`** · "
@@ -358,6 +360,37 @@ def show_dataset_config_modal(
         help="Deduplicates by tweet ID + retweeter when available.",
         key="modal_dedup_checkbox",
     )
+
+    st.divider()
+    st.markdown("#### Date Range Filter *(optional)*")
+    new_date_range = None
+    if date_bounds and date_bounds[0] is not None and date_bounds[1] is not None:
+        min_d = date_bounds[0].date() if hasattr(date_bounds[0], "date") else date_bounds[0]
+        max_d = date_bounds[1].date() if hasattr(date_bounds[1], "date") else date_bounds[1]
+        use_date_filter = st.checkbox(
+            "Filter dataset by date range (saves into a date-range subfolder)",
+            value=current_date_range is not None,
+            help="When enabled, outputs are saved under `storage/<hash>/<YYYYMMDD_YYYYMMDD>/`.",
+            key="modal_use_date_filter",
+        )
+        if use_date_filter:
+            default_val = current_date_range if current_date_range is not None else (min_d, max_d)
+            picked = st.date_input(
+                "Select Date Range",
+                value=default_val,
+                min_value=min_d,
+                max_value=max_d,
+                key="modal_date_range_input",
+            )
+            if isinstance(picked, (tuple, list)) and len(picked) == 2:
+                new_date_range = (picked[0], picked[1])
+                st.caption(
+                    f"Output folder: `storage/<hash>/{picked[0].strftime('%Y%m%d')}_{picked[1].strftime('%Y%m%d')}/`"
+                )
+            elif picked:
+                new_date_range = (picked, picked)
+    else:
+        st.caption("No valid timestamp column detected yet. Select a **Timestamp Column** below and apply to enable date filtering.")
 
     st.divider()
     st.markdown("#### Column Mapping")
@@ -393,7 +426,7 @@ def show_dataset_config_modal(
     b1, b2 = st.columns(2)
     if b1.button("Apply Settings", type="primary", use_container_width=True, key="modal_apply_dataset_cfg"):
         if on_apply:
-            on_apply(new_dedup, new_map, chosen_member)
+            on_apply(new_dedup, new_map, chosen_member, new_date_range)
         st.rerun()
     if b2.button("Close", use_container_width=True, key="modal_close_dataset_cfg"):
         st.rerun()

@@ -26,6 +26,7 @@ from src.config import (
 )
 from src.data_loader import (
     extract_date_range,
+    filter_by_date_range,
     guess_column_mapping,
     list_csv_in_zip,
     load_dataset,
@@ -151,16 +152,25 @@ def _load_uploaded_bytes(
         ),
     )
     dataset_hash = _compute_file_hash(file_bytes)
+    col_map_auto = guess_column_mapping(meta_loaded["column_names"])
+    d_min, d_max = (None, None)
+    if col_map_auto.get("created_at"):
+        d_min, d_max = extract_date_range(df_loaded, col_map_auto["created_at"])
+
+    st.session_state["df_full"] = df_loaded
     st.session_state["df"] = df_loaded
     st.session_state["meta"] = meta_loaded
+    st.session_state["dataset_hash"] = dataset_hash
     st.session_state["dataset_id"] = dataset_hash
+    st.session_state["date_bounds"] = (d_min, d_max)
+    st.session_state["selected_date_range"] = None
     st.session_state["raw_file_bytes"] = file_bytes
     st.session_state["raw_file_name"] = filename
     st.session_state["zip_members"] = members
     st.session_state["selected_zip_member"] = chosen_member
     st.session_state["dedup_enabled"] = dedup_enabled
     st.session_state["loaded_file_sig"] = (dataset_hash, filename, chosen_member, dedup_enabled)
-    st.session_state["col_map"] = guess_column_mapping(meta_loaded["column_names"])
+    st.session_state["col_map"] = col_map_auto
     st.session_state["graph_cache_key"] = None
     # Reset stale outputs from previous dataset
     for stale_key in ("wc_res", "overview_res", "comm_comp_df", "comm_dist_map", "df_tune", "graph_res", "last_rendered_trial"):
@@ -169,10 +179,16 @@ def _load_uploaded_bytes(
         st.session_state["open_dataset_cfg_modal"] = True
 
 
-def _apply_dataset_config(new_dedup: bool, new_map: dict, chosen_member: str | None) -> None:
-    """Apply deduplication, ZIP member, and column mapping changes from the Dataset Configuration modal."""
+def _apply_dataset_config(
+    new_dedup: bool,
+    new_map: dict,
+    chosen_member: str | None,
+    new_date_range: tuple | None = None,
+) -> None:
+    """Apply deduplication, ZIP member, date range, and column mapping changes from the modal."""
     prev_dedup = st.session_state.get("dedup_enabled", True)
     prev_member = st.session_state.get("selected_zip_member")
+    prev_date_range = st.session_state.get("selected_date_range")
     raw_bytes = st.session_state.get("raw_file_bytes")
     raw_name = st.session_state.get("raw_file_name")
 
@@ -184,10 +200,42 @@ def _apply_dataset_config(new_dedup: bool, new_map: dict, chosen_member: str | N
             selected_member=chosen_member,
             open_modal=False,
         )
+
     st.session_state["dedup_enabled"] = new_dedup
     st.session_state["selected_zip_member"] = chosen_member
     st.session_state["col_map"] = new_map
+
+    df_base = st.session_state.get("df_full", st.session_state.get("df"))
+    base_hash = st.session_state.get("dataset_hash", st.session_state.get("dataset_id", "1").split("/")[0])
+
+    # Recompute available date bounds if timestamp column changed
+    if df_base is not None and new_map.get("created_at"):
+        d_min, d_max = extract_date_range(df_base, new_map["created_at"])
+        st.session_state["date_bounds"] = (d_min, d_max)
+    else:
+        st.session_state["date_bounds"] = (None, None)
+
+    if df_base is not None and new_date_range is not None and new_map.get("created_at"):
+        start_d, end_d = new_date_range
+        filtered_df = filter_by_date_range(df_base, new_map["created_at"], start_d, end_d)
+        if filtered_df.empty:
+            st.warning("No rows match the selected date range; keeping previous data.")
+        else:
+            range_folder = f"{start_d.strftime('%Y%m%d')}_{end_d.strftime('%Y%m%d')}"
+            st.session_state["df"] = filtered_df
+            st.session_state["meta"]["rows"] = len(filtered_df)
+            st.session_state["selected_date_range"] = (start_d, end_d)
+            st.session_state["dataset_id"] = f"{base_hash}/{range_folder}"
+    elif df_base is not None:
+        st.session_state["df"] = df_base
+        st.session_state["meta"]["rows"] = len(df_base)
+        st.session_state["selected_date_range"] = None
+        st.session_state["dataset_id"] = base_hash
+
     st.session_state["graph_cache_key"] = None
+    if new_date_range != prev_date_range:
+        for stale_key in ("wc_res", "overview_res", "comm_comp_df", "comm_dist_map", "df_tune", "graph_res", "last_rendered_trial"):
+            st.session_state.pop(stale_key, None)
     st.toast("Dataset settings updated.")
 
 
@@ -250,7 +298,7 @@ with st.sidebar:
     if uploaded is not None:
         file_bytes = uploaded.getvalue()
         file_hash = _compute_file_hash(file_bytes)
-        if st.session_state.get("dataset_id") != file_hash:
+        if st.session_state.get("dataset_hash") != file_hash:
             try:
                 _load_uploaded_bytes(
                     file_bytes,
@@ -292,6 +340,8 @@ with st.sidebar:
                 dataset_id=active_id,
                 zip_members=st.session_state.get("zip_members"),
                 selected_zip_member=st.session_state.get("selected_zip_member"),
+                date_bounds=st.session_state.get("date_bounds"),
+                current_date_range=st.session_state.get("selected_date_range"),
                 on_apply=_apply_dataset_config,
             )
 
@@ -305,6 +355,8 @@ if st.session_state.pop("open_dataset_cfg_modal", False) and "df" in st.session_
         dataset_id=st.session_state.get("dataset_id", "1"),
         zip_members=st.session_state.get("zip_members"),
         selected_zip_member=st.session_state.get("selected_zip_member"),
+        date_bounds=st.session_state.get("date_bounds"),
+        current_date_range=st.session_state.get("selected_date_range"),
         on_apply=_apply_dataset_config,
     )
 
@@ -329,11 +381,16 @@ if "df" not in st.session_state:
 
     if st.button("Load Sample Demo Dataset", type="primary"):
         demo_df, demo_meta = _create_demo_dataset()
+        demo_map = guess_column_mapping(demo_meta["column_names"])
+        st.session_state["df_full"] = demo_df
         st.session_state["df"] = demo_df
         st.session_state["meta"] = demo_meta
+        st.session_state["dataset_hash"] = "1"
         st.session_state["dataset_id"] = "1"
+        st.session_state["date_bounds"] = extract_date_range(demo_df, demo_map["created_at"]) if demo_map.get("created_at") else (None, None)
+        st.session_state["selected_date_range"] = None
         st.session_state["dedup_enabled"] = True
-        st.session_state["col_map"] = guess_column_mapping(demo_meta["column_names"])
+        st.session_state["col_map"] = demo_map
         st.session_state["graph_cache_key"] = None
         st.rerun()
     st.stop()
@@ -502,9 +559,7 @@ with tab_overview:
                 help="Loads already-completed steps from storage/<hash>/ (or fallback storage/1/) so interrupted runs don't restart from scratch.",
             )
 
-        run_ov_col, load_ov_col = st.columns([2, 1])
-        run_ov_clicked = run_ov_col.button("Compute Network Overview", type="primary", use_container_width=True, key="btn_overview")
-        load_ov_clicked = load_ov_col.button("Load Cached Overview", use_container_width=True, key="btn_load_overview")
+        run_ov_clicked = st.button("Compute Network Overview", type="primary", use_container_width=True, key="btn_overview")
 
         # Live placeholders so each result renders immediately as it finishes
         live_progress = st.empty()
@@ -553,14 +608,6 @@ with tab_overview:
                 "top_eigenvector": pd.read_csv(pd.io.common.BytesIO(raw_eig)) if raw_eig else None,
                 "top_closeness": pd.read_csv(pd.io.common.BytesIO(raw_cls)) if raw_cls else None,
             }
-
-        if load_ov_clicked:
-            cached_ov = _load_cached_overview()
-            if cached_ov["summary"] or cached_ov["top_actors"] is not None:
-                st.session_state["overview_res"] = cached_ov
-                st.toast("Loaded Network Overview from storage!")
-            else:
-                st.warning("No cached Network Overview found in storage.")
 
         if run_ov_clicked:
             try:
@@ -892,6 +939,110 @@ with tab_comm:
                         minimize_cols=["Average Conductance"],
                     )
                     sub_pareto = int(sub_clean["Summary"].str.startswith("Pareto").sum()) if "Summary" in sub_clean.columns else 0
+
+                    # Responsive 2x2 comparison charts grid above the tuning table
+                    if not sub_clean.empty and {"Algoritma", "Modularity"}.issubset(sub_clean.columns):
+                        chart_df = sub_clean.copy()
+                        chart_df["Config"] = (
+                            chart_df["Algoritma"].astype(str)
+                            + " ("
+                            + chart_df["Parameter"].astype(str)
+                            + ")"
+                        )
+                        chart_df["Pareto_Status"] = chart_df["Summary"].apply(
+                            lambda s: "Pareto-Optimal" if str(s).startswith("Pareto") else "Dominated"
+                        )
+                        if "Jumlah Komunitas" in chart_df.columns:
+                            chart_df["Comm_Size"] = pd.to_numeric(chart_df["Jumlah Komunitas"], errors="coerce").fillna(1).clip(lower=1)
+                        else:
+                            chart_df["Comm_Size"] = 1
+
+                        st.markdown("##### Algorithm Comparison Charts")
+                        row1_c1, row1_c2 = st.columns(2)
+                        with row1_c1:
+                            fig_mod = px.bar(
+                                chart_df.sort_values(by="Modularity", ascending=True),
+                                x="Modularity",
+                                y="Config",
+                                color="Algoritma",
+                                orientation="h",
+                                title="Modularity by Configuration",
+                                hover_data=["Jumlah Komunitas", "Summary"],
+                            )
+                            fig_mod.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), legend_title_text="")
+                            st.plotly_chart(fig_mod, use_container_width=True, key=f"chart_mod_{key_suffix}")
+
+                        with row1_c2:
+                            if "Average Conductance" in chart_df.columns:
+                                fig_tradeoff = px.scatter(
+                                    chart_df,
+                                    x="Average Conductance",
+                                    y="Modularity",
+                                    color="Algoritma",
+                                    symbol="Pareto_Status",
+                                    size="Comm_Size",
+                                    size_max=28,
+                                    hover_name="Config",
+                                    hover_data=["Coverage", "Jumlah Komunitas", "Summary"],
+                                    title="Modularity vs. Avg Conductance (top-left is best)",
+                                )
+                                fig_tradeoff.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), legend_title_text="")
+                                st.plotly_chart(fig_tradeoff, use_container_width=True, key=f"chart_tradeoff_{key_suffix}")
+
+                        row2_c1, row2_c2 = st.columns(2)
+                        with row2_c1:
+                            if "Coverage" in chart_df.columns:
+                                fig_cov = px.scatter(
+                                    chart_df,
+                                    x="Coverage",
+                                    y="Modularity",
+                                    color="Algoritma",
+                                    symbol="Pareto_Status",
+                                    size="Comm_Size",
+                                    size_max=28,
+                                    hover_name="Config",
+                                    hover_data=["Average Conductance", "Jumlah Komunitas", "Summary"],
+                                    title="Modularity vs. Coverage (top-right is best)",
+                                )
+                                fig_cov.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), legend_title_text="")
+                                st.plotly_chart(fig_cov, use_container_width=True, key=f"chart_cov_{key_suffix}")
+
+                        with row2_c2:
+                            has_runtime = (
+                                "Runtime (s)" in chart_df.columns
+                                and pd.to_numeric(chart_df["Runtime (s)"], errors="coerce").fillna(0).gt(0).any()
+                            )
+                            if has_runtime:
+                                fig_rt = px.scatter(
+                                    chart_df,
+                                    x="Runtime (s)",
+                                    y="Modularity",
+                                    color="Algoritma",
+                                    symbol="Pareto_Status",
+                                    hover_name="Config",
+                                    hover_data=["Jumlah Komunitas", "Summary"],
+                                    title="Runtime (s) vs. Modularity (top-left is best)",
+                                )
+                                fig_rt.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10), legend_title_text="")
+                                st.plotly_chart(fig_rt, use_container_width=True, key=f"chart_rt_{key_suffix}")
+                            else:
+                                fig_cnt = px.bar(
+                                    chart_df,
+                                    x="Config",
+                                    y="Comm_Size",
+                                    color="Algoritma",
+                                    title="Detected Communities by Configuration",
+                                    hover_data=["Modularity", "Summary"],
+                                )
+                                fig_cnt.update_layout(
+                                    height=340,
+                                    margin=dict(l=10, r=10, t=40, b=10),
+                                    xaxis_tickangle=-35,
+                                    yaxis_title="Communities",
+                                    legend_title_text="",
+                                )
+                                st.plotly_chart(fig_cnt, use_container_width=True, key=f"chart_cnt_{key_suffix}")
+
                     st.caption(
                         f"Showing **{len(sub_clean)}** configurations (**{sub_pareto}** Pareto-optimal). "
                         "Click a row inside the table to select it, then click **Render Selected Trial**."

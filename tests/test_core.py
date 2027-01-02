@@ -127,6 +127,35 @@ def test_storage_manager_local(tmp_path):
     assert sm_hash.load_bytes("hello.txt") == b"custom"
     assert sm_default.load_bytes("hello.txt") == b"world"  # folder '1' untouched
 
+    # Nested date-range subfolder inside dataset hash folder
+    sm_range = StorageManager(
+        creds=None,
+        local_dir=str(tmp_path),
+        dataset_id="abc123def456/20260901_20260930",
+        fallback_id="1",
+    )
+    sm_range.save_bytes("range.txt", b"filtered")
+    assert sm_range.load_bytes("range.txt") == b"filtered"
+    assert (tmp_path / "abc123def456" / "20260901_20260930" / "range.txt").exists()
+
+
+def test_filter_by_date_range():
+    from datetime import date
+    from src.data_loader import filter_by_date_range
+
+    df = pd.DataFrame(
+        {
+            "created_at_x": [
+                "Mon Sep 01 08:00:00 +0000 2026",
+                "Tue Sep 15 12:00:00 +0000 2026",
+                "Thu Oct 15 04:50:11 +0000 2026",
+            ],
+            "val": [1, 2, 3],
+        }
+    )
+    filtered = filter_by_date_range(df, "created_at_x", date(2026, 9, 1), date(2026, 9, 30))
+    assert list(filtered["val"]) == [1, 2]
+
 
 def test_incremental_network_overview():
     from src.network_engine import iter_network_overview_steps

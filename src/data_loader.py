@@ -93,6 +93,14 @@ def load_dataset(
     return df, meta
 
 
+def parse_timestamp_series(series: pd.Series) -> pd.Series:
+    """Parse timestamps supporting Twitter's format as well as ISO/generic date strings."""
+    parsed = pd.to_datetime(series, format="%a %b %d %H:%M:%S %z %Y", errors="coerce")
+    if parsed.isna().all():
+        parsed = pd.to_datetime(series, errors="coerce")
+    return parsed
+
+
 def extract_date_range(
     df: pd.DataFrame,
     date_column: str = "created_at_x",
@@ -105,16 +113,28 @@ def extract_date_range(
     if series.empty:
         return None, None
 
-    # Try Twitter's standard format first, then fall back to generic parsing
-    parsed = pd.to_datetime(series, format="%a %b %d %H:%M:%S %z %Y", errors="coerce")
-    if parsed.isna().all():
-        parsed = pd.to_datetime(series, errors="coerce")
-
-    parsed = parsed.dropna()
+    parsed = parse_timestamp_series(series).dropna()
     if parsed.empty:
         return None, None
 
     return parsed.min(), parsed.max()
+
+
+def filter_by_date_range(
+    df: pd.DataFrame,
+    date_column: str,
+    start_date,
+    end_date,
+) -> pd.DataFrame:
+    """Filter a DataFrame inclusively to rows whose timestamp falls within `[start_date, end_date]`."""
+    if not date_column or date_column not in df.columns or df.empty:
+        return df.copy()
+
+    parsed = parse_timestamp_series(df[date_column])
+    # Convert to naive UTC/local dates for consistent comparison with Python `date` objects
+    row_dates = parsed.dt.date
+    mask = (row_dates >= start_date) & (row_dates <= end_date)
+    return df.loc[mask.fillna(False)].reset_index(drop=True)
 
 
 def guess_column_mapping(columns: list[str]) -> dict[str, Optional[str]]:

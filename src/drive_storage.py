@@ -148,29 +148,40 @@ class StorageManager:
         if subfolder_name in self._subfolder_ids:
             return self._subfolder_ids[subfolder_name]
 
-        root_id = self._ensure_drive_folder()
-        if not root_id:
+        parent_id = self._ensure_drive_folder()
+        if not parent_id:
             return None
 
-        query = (
-            f"name = '{subfolder_name}' and '{root_id}' in parents and "
-            "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
-        )
-        files = service.files().list(q=query, spaces="drive", fields="files(id, name)").execute().get("files", [])
-        if files:
-            self._subfolder_ids[subfolder_name] = files[0]["id"]
-            return files[0]["id"]
-        if not create:
-            return None
+        # Support nested paths such as "<dataset_hash>/<YYYYMMDD_YYYYMMDD>"
+        segments = [seg for seg in str(subfolder_name).replace("\\", "/").split("/") if seg]
+        current_path = ""
+        for seg in segments:
+            current_path = f"{current_path}/{seg}" if current_path else seg
+            if current_path in self._subfolder_ids:
+                parent_id = self._subfolder_ids[current_path]
+                continue
 
-        metadata = {
-            "name": subfolder_name,
-            "parents": [root_id],
-            "mimeType": "application/vnd.google-apps.folder",
-        }
-        folder = service.files().create(body=metadata, fields="id").execute()
-        self._subfolder_ids[subfolder_name] = folder.get("id")
-        return self._subfolder_ids[subfolder_name]
+            query = (
+                f"name = '{seg}' and '{parent_id}' in parents and "
+                "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            )
+            files = service.files().list(q=query, spaces="drive", fields="files(id, name)").execute().get("files", [])
+            if files:
+                parent_id = files[0]["id"]
+            else:
+                if not create:
+                    return None
+                metadata = {
+                    "name": seg,
+                    "parents": [parent_id],
+                    "mimeType": "application/vnd.google-apps.folder",
+                }
+                folder = service.files().create(body=metadata, fields="id").execute()
+                parent_id = folder.get("id")
+            self._subfolder_ids[current_path] = parent_id
+
+        self._subfolder_ids[subfolder_name] = parent_id
+        return parent_id
 
     def save_bytes(self, filename: str, data: bytes, mime_type: str = "application/octet-stream") -> str:
         """Save bytes into the dataset subfolder locally first, then Google Drive if connected."""
